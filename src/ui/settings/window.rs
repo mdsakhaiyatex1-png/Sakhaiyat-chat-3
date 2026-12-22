@@ -1,0 +1,1584 @@
+//! The app's Settings window: a sidebar of badge-and-title rows beside the selected page —
+//! Appearance, Alpaca, Oanda, CoinMarketCap, Notifications (how alerts are delivered, and the
+//! background agent's health), Webhooks, Storage (the cache) and About.
+//!
+//! A pure view: it reads settings values and returns `SettingsAction`s for the host.
+
+use crate::i18n::{tr, tr_n};
+use crate::model::alert::{
+    AlertNotificationPermission, AlertNotificationSettings, AlertRuntimeHealth, AlertServiceState,
+};
+use crate::model::labels;
+use crate::model::mcp::McpAction;
+use crate::platform;
+use crate::service::keychain::api_keys::{
+    AlpacaCredentialsStore, CoinMarketCapKeyStore, OandaCredentialsStore,
+};
+use crate::ui::icons::{self, Icon};
+use crate::ui::kit::{Tone, time_text::relative_time};
+use crate::ui::settings::api_keys::{self, ApiKeysState};
+use crate::ui::settings::mcp::{self, McpSettingsInput, McpSettingsState};
+use crate::ui::settings::storage::{self, StorageAction, StorageState};
+use crate::ui::webhook::settings::{
+    self, WebhookSettingsAction, WebhookSettingsInput, WebhookSettingsState,
+};
+use crate::ui::{kit, settings::card, theme};
+use degenview_market_core::Listing;
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+
+pub const SIDEBAR_WIDTH: f32 = 224.0;
+/// The Settings window: the sidebar and a 616-point page.
+pub const WINDOW_SIZE: Vec2 = Vec2::new(840.0, 600.0);
+/// The smallest the window can be made: tall enough for every sidebar row.
+pub const MIN_SIZE: Vec2 = Vec2::new(520.0, 480.0);
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum SettingsSection {
+    #[default]
+    Appearance,
+    PineStudio,
+    Alpaca,
+    Oanda,
+    Brokers,
+    CoinMarketCap,
+    SecEdgar,
+    Ai,
+    Notifications,
+    Webhooks,
+    Snapshots,
+    Mcp,
+    Sync,
+    Network,
+    Offline,
+    Storage,
+    About,
+}
+
+impl SettingsSection {
+    pub const ALL: [Self; 17] = [
+        Self::Appearance,
+        Self::PineStudio,
+        Self::Alpaca,
+        Self::Oanda,
+        Self::Brokers,
+        Self::CoinMarketCap,
+        Self::SecEdgar,
+        Self::Ai,
+        Self::Notifications,
+        Self::Webhooks,
+        Self::Snapshots,
+        Self::Mcp,
+        Self::Sync,
+        Self::Network,
+        Self::Offline,
+        Self::Storage,
+        Self::About,
+    ];
+
+    /// The sections this build shows. iCloud Sync and MCP only exist where they can work.
+    pub fn visible() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(|section| match section {
+            Self::Sync => crate::platform::has_icloud_sync(),
+            Self::Mcp => crate::platform::has_mcp_server(),
+            _ => true,
+        })
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Appearance => tr!("Appearance"),
+            Self::PineStudio => tr!("Pine Studio"),
+            Self::Alpaca => "Alpaca",
+            Self::Oanda => "Oanda",
+            Self::Brokers => tr!("Brokers"),
+            Self::CoinMarketCap => "CoinMarketCap",
+            Self::SecEdgar => "SEC EDGAR",
+            Self::Ai => tr!("AI Assistant"),
+            Self::Notifications => tr!("Notifications"),
+            Self::Webhooks => tr!("Webhooks"),
+            Self::Snapshots => tr!("Snapshots"),
+            Self::Network => tr!("Network"),
+            Self::Offline => tr!("Offline"),
+            Self::Storage => tr!("Storage"),
+            Self::Mcp => tr!("MCP Server"),
+            Self::Sync => tr!("iCloud Sync"),
+            Self::About => tr!("About"),
+        }
+    }
+
+    /// The sidebar badge colour, as in the system Settings app.
+    pub fn tint(self) -> Color32 {
+        match self {
+            Self::Appearance => Color32::from_rgb(94, 92, 230),
+            Self::PineStudio => Color32::from_rgb(172, 142, 104),
+            Self::Alpaca => Color32::from_rgb(255, 159, 10),
+            Self::Oanda => Color32::from_rgb(0, 166, 81),
+            Self::Brokers => Color32::from_rgb(255, 112, 67),
+            Self::CoinMarketCap => Color32::from_rgb(10, 132, 255),
+            Self::SecEdgar => Color32::from_rgb(125, 150, 185),
+            Self::Ai => Color32::from_rgb(255, 214, 10),
+            Self::Notifications => Color32::from_rgb(48, 209, 88),
+            Self::Webhooks => Color32::from_rgb(48, 176, 199),
+            Self::Snapshots => Color32::from_rgb(76, 201, 98),
+            Self::Network => Color32::from_rgb(90, 200, 250),
+            Self::Offline => Color32::from_rgb(0, 199, 190),
+            Self::Storage => Color32::from_rgb(52, 199, 89),
+            Self::Mcp => Color32::from_rgb(191, 90, 242),
+            Self::Sync => Color32::from_rgb(64, 156, 255),
+            Self::About => Color32::from_rgb(142, 142, 147),
+        }
+    }
+
+    /// A stable name for the section, which its widgets' ids are made from.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Appearance => "appearance",
+            Self::PineStudio => "pinestudio",
+            Self::Alpaca => "alpaca",
+            Self::Oanda => "oanda",
+            Self::Brokers => "brokers",
+            Self::CoinMarketCap => "coinmarketcap",
+            Self::SecEdgar => "secedgar",
+            Self::Ai => "ai",
+            Self::Notifications => "notifications",
+            Self::Webhooks => "webhooks",
+            Self::Snapshots => "snapshots",
+            Self::Network => "network",
+            Self::Offline => "offline",
+            Self::Storage => "storage",
+            Self::Mcp => "mcp",
+            Self::Sync => "icloud",
+            Self::About => "about",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingsAction {
+    Webhook(WebhookSettingsAction),
+    /// A request from the Storage page: read the cache sizes, or clear the cache.
+    Storage(StorageAction),
+    /// A theme tile on the Appearance page was picked.
+    SetTheme(crate::ui::theme::AppTheme),
+    /// A tab title style on the Appearance page was picked (or restored to the default).
+    SetTabTitleStyle(crate::model::tab::title::TabTitleStyle),
+    /// A language on the Appearance page was picked; it applies at the next start.
+    SetLanguage(crate::i18n::Preference),
+    /// A chart time zone on the Appearance page was picked.
+    SetChartTimezone(crate::model::timezone::ChartTimezone),
+    /// The language prompt's Restart Now: quit and open the app again.
+    Restart,
+    /// A switch on the Notifications page changed: the whole new settings value.
+    UpdateNotifications(AlertNotificationSettings),
+    /// The paper-trading card on the Notifications page changed.
+    SetPaperPrefs(crate::model::paper::prefs::PaperPrefs),
+    RetryRegistration,
+    OpenLoginItems,
+    OpenNotificationSettings,
+    /// The Snapshots page changed something about sharing or the images.
+    Snapshots(crate::ui::settings::snapshots::SnapshotsAction),
+    /// The MCP Server page asked the MCP host to change something.
+    Mcp(McpAction),
+    /// The AI Assistant page changed the provider or model.
+    Ai(crate::ui::settings::ai::AiAction),
+    /// The SEC EDGAR page's contact address, empty to remove it.
+    SetSecContact(String),
+    /// The Network page changed the proxy.
+    Network(crate::ui::settings::network::NetworkAction),
+    /// The Offline page changed the live switch, the markets, or asked for a download.
+    Offline(crate::ui::settings::offline::OfflineAction),
+    /// An update was swapped in and a helper will reopen the app: quit now.
+    QuitForUpdate,
+    /// The About page chose which releases updates offer.
+    SetUpdateChannel(crate::service::update::check::Channel),
+}
+
+pub struct SettingsInput<'a> {
+    pub notifications: &'a AlertNotificationSettings,
+    pub health: &'a AlertRuntimeHealth,
+    pub webhooks: WebhookSettingsInput<'a>,
+    pub mcp: McpSettingsInput<'a>,
+    pub snapshots: crate::ui::settings::snapshots::SnapshotsInput<'a>,
+    pub ai: crate::ui::settings::ai::AiSettingsInput<'a>,
+    pub network: crate::ui::settings::network::NetworkInput<'a>,
+    /// The saved contact address for the SEC; empty when none.
+    pub sec_contact: &'a str,
+    pub updates: &'a crate::host::update::UpdateHost,
+    pub sync: &'a crate::host::sync::SyncHost,
+    pub trading_hub: &'a std::sync::Arc<crate::host::trading::TradingHub>,
+    pub editor_themes: &'a crate::host::editor_theme::EditorThemeHost,
+    pub tab_title_style: crate::model::tab::title::TabTitleStyle,
+    /// The language the next start uses: the saved choice.
+    pub language: crate::i18n::Preference,
+    pub now_ms: i64,
+}
+
+#[derive(Default)]
+pub struct SettingsState {
+    pub section: SettingsSection,
+    pub webhooks: WebhookSettingsState,
+    pub api_keys: ApiKeysState,
+    pub brokers: crate::ui::settings::brokers::BrokersState,
+    pub ai: crate::ui::settings::ai::AiSettingsState,
+    pub network: crate::ui::settings::network::NetworkState,
+    pub offline: crate::ui::settings::offline::OfflineState,
+    pub sec_edgar: crate::ui::settings::sec_edgar::SecEdgarState,
+    pub storage: StorageState,
+    pub mcp: McpSettingsState,
+    pub snapshots: crate::ui::settings::snapshots::SnapshotsState,
+    pub pine_studio: crate::ui::settings::pine_studio::PineStudioState,
+    /// The question "restart to change the language?" is waiting for an answer.
+    pub restart_prompt: bool,
+}
+
+// MARK: Pure labels
+
+/// The background agent's state in words.
+pub fn service_label(state: AlertServiceState) -> &'static str {
+    match state {
+        AlertServiceState::Enabled => tr!("Running in background"),
+        AlertServiceState::RequiresApproval => tr!("Needs approval in Login Items"),
+        AlertServiceState::Disabled => tr!("Foreground only"),
+        AlertServiceState::NotFound => tr!("Agent not embedded"),
+        AlertServiceState::Failed => tr!("Registration failed"),
+        AlertServiceState::Unavailable => tr!("Unavailable"),
+    }
+}
+
+pub fn service_tone(state: AlertServiceState) -> Tone {
+    match state {
+        AlertServiceState::Enabled => Tone::Good,
+        AlertServiceState::RequiresApproval => Tone::Warning,
+        AlertServiceState::Failed | AlertServiceState::NotFound => Tone::Bad,
+        AlertServiceState::Disabled | AlertServiceState::Unavailable => Tone::Neutral,
+    }
+}
+
+pub fn permission_label(permission: AlertNotificationPermission) -> &'static str {
+    match permission {
+        AlertNotificationPermission::Authorized => tr!("Authorized"),
+        AlertNotificationPermission::Provisional => tr!("Provisional"),
+        AlertNotificationPermission::Ephemeral => tr!("Ephemeral"),
+        AlertNotificationPermission::Denied => tr!("Denied"),
+        AlertNotificationPermission::NotDetermined => tr!("Not requested"),
+        AlertNotificationPermission::Unknown => tr!("Unknown"),
+    }
+}
+
+pub fn permission_tone(permission: AlertNotificationPermission) -> Tone {
+    match permission {
+        AlertNotificationPermission::Authorized
+        | AlertNotificationPermission::Provisional
+        | AlertNotificationPermission::Ephemeral => Tone::Good,
+        AlertNotificationPermission::Denied => Tone::Bad,
+        AlertNotificationPermission::NotDetermined | AlertNotificationPermission::Unknown => {
+            Tone::Neutral
+        }
+    }
+}
+
+/// A provider's line: its last error, or whether data has arrived yet.
+pub fn provider_label(last_error: Option<&str>, has_quote: bool) -> String {
+    match last_error {
+        Some(error) => error.to_owned(),
+        None if has_quote => tr!("Healthy").to_owned(),
+        None => tr!("Waiting for data").to_owned(),
+    }
+}
+
+/// "3 unreconciled data gaps".
+pub fn gaps_title(count: usize) -> String {
+    tr_n!(
+        count,
+        "{count} unreconciled data gap",
+        "{count} unreconciled data gaps"
+    )
+}
+
+/// One switch on the Notifications page.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NotificationSwitch {
+    Delivery,
+    Sound,
+    InAppBanners,
+    MacosNotifications,
+}
+
+impl NotificationSwitch {
+    pub const ALL: [Self; 4] = [
+        Self::Delivery,
+        Self::Sound,
+        Self::InAppBanners,
+        Self::MacosNotifications,
+    ];
+
+    /// The switches this platform can honour: macOS Notifications exists only on macOS.
+    pub fn available() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(|switch| {
+            *switch != Self::MacosNotifications || platform::has_system_notifications()
+        })
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Delivery => tr!("Price Alert Delivery"),
+            Self::Sound => tr!("Sound"),
+            Self::InAppBanners => tr!("In-App Banners"),
+            Self::MacosNotifications => tr!("macOS Notifications"),
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Delivery => {
+                tr!("Evaluate armed alerts and deliver them when their conditions are met.")
+            }
+            Self::Sound => tr!("Play an alert sound when a notification is delivered."),
+            Self::InAppBanners => tr!("Show alerts inside DegenView while the app is open."),
+            Self::MacosNotifications => {
+                tr!("Send alerts through Notification Center, including in the background.")
+            }
+        }
+    }
+
+    pub fn get(self, settings: &AlertNotificationSettings) -> bool {
+        match self {
+            Self::Delivery => settings.delivery_enabled,
+            Self::Sound => settings.sound_enabled,
+            Self::InAppBanners => settings.in_app_banners_enabled,
+            Self::MacosNotifications => settings.macos_notifications_enabled,
+        }
+    }
+
+    /// The settings with this switch set; everything else is untouched.
+    pub fn set(
+        self,
+        settings: &AlertNotificationSettings,
+        value: bool,
+    ) -> AlertNotificationSettings {
+        let mut updated = settings.clone();
+        match self {
+            Self::Delivery => updated.delivery_enabled = value,
+            Self::Sound => updated.sound_enabled = value,
+            Self::InAppBanners => updated.in_app_banners_enabled = value,
+            Self::MacosNotifications => updated.macos_notifications_enabled = value,
+        }
+        updated
+    }
+}
+
+// MARK: View
+
+pub(in crate::ui) const INSET: f32 = 24.0;
+
+impl SettingsSection {
+    pub(in crate::ui) fn icon(self) -> Icon {
+        match self {
+            Self::Appearance => Icon::Paintbrush,
+            Self::PineStudio => Icon::AngleBrackets,
+            Self::Alpaca => Icon::ChartLine,
+            Self::Oanda => Icon::Banknote,
+            Self::Brokers => Icon::ArrowLeftRight,
+            Self::CoinMarketCap => Icon::Gauge,
+            Self::SecEdgar => Icon::DocText,
+            Self::Ai => Icon::Sparkles,
+            Self::Notifications => Icon::BellBadge,
+            Self::Webhooks => Icon::ArrowUpRightSquare,
+            Self::Snapshots => Icon::Camera,
+            Self::Network => Icon::Globe,
+            Self::Offline => Icon::Download,
+            Self::Storage => Icon::Layers,
+            Self::Mcp => Icon::LockFill,
+            Self::Sync => Icon::Cycle,
+            Self::About => Icon::InfoCircle,
+        }
+    }
+}
+
+/// A status line in a page's body: the icon, then the message, wrapped to the page.
+pub(in crate::ui) fn status_message(ui: &mut egui::Ui, text: &str, is_error: bool) {
+    let color = if is_error { kit::RED } else { kit::GREEN };
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        icons::inline(
+            ui,
+            if is_error {
+                Icon::TriangleFill
+            } else {
+                Icon::CheckCircleFill
+            },
+            12.0,
+            color,
+        );
+        ui.add(
+            egui::Label::new(kit::text(
+                text,
+                kit::size::CAPTION + 0.5,
+                kit::REGULAR,
+                color,
+            ))
+            .wrap(),
+        );
+    });
+}
+
+pub fn show(
+    ui: &mut egui::Ui,
+    state: &mut SettingsState,
+    input: &SettingsInput,
+) -> Vec<SettingsAction> {
+    let mut actions = Vec::new();
+    let full = ui.ctx().content_rect();
+    ui.ctx()
+        .layer_painter(egui::LayerId::background())
+        .rect_filled(full, 0.0, kit::window());
+
+    let content = if cfg!(target_os = "android") && full.width() < 560.0 {
+        let nav_height = 44.0;
+        let nav_rect = Rect::from_min_size(full.min, Vec2::new(full.width(), nav_height));
+        ui.painter()
+            .rect_filled(nav_rect, 0.0, theme::background());
+        ui.painter().hline(
+            full.x_range(),
+            nav_rect.bottom() + 0.5,
+            Stroke::new(1.0, theme::separator()),
+        );
+        let mut nav_ui = ui.new_child(egui::UiBuilder::new().max_rect(nav_rect));
+        horizontal_section_strip(&mut nav_ui, state);
+        Rect::from_min_max(Pos2::new(full.left(), nav_rect.bottom() + 1.0), full.max)
+    } else {
+        let sidebar_rect = Rect::from_min_size(full.min, Vec2::new(SIDEBAR_WIDTH, full.height()));
+        ui.painter()
+            .rect_filled(sidebar_rect, 0.0, theme::background());
+        ui.painter().vline(
+            sidebar_rect.right() + 0.5,
+            full.y_range(),
+            Stroke::new(1.0, theme::separator()),
+        );
+        let mut side = ui.new_child(egui::UiBuilder::new().max_rect(sidebar_rect));
+        sidebar(&mut side, state);
+        Rect::from_min_max(Pos2::new(sidebar_rect.right() + 1.0, full.top()), full.max)
+    };
+    let mut page = ui.new_child(egui::UiBuilder::new().max_rect(content));
+    let section = state.section;
+    if section != SettingsSection::Storage {
+        // Coming back to the page reads the sizes again.
+        state.storage.leave();
+    }
+    if section != SettingsSection::PineStudio {
+        // Coming back to the page starts at the themes, not in the middle of an edit.
+        state.pine_studio.leave();
+    }
+    if section != SettingsSection::Offline {
+        // Coming back to the page reads the store and the api file again.
+        state.offline.leave();
+    }
+    match section {
+        SettingsSection::Appearance => {
+            page_shell(
+                &mut page,
+                section,
+                tr!("Choose how DegenView looks across every window and chart."),
+                |ui| {
+                    if let Some(theme) =
+                        crate::ui::settings::appearance::body(ui, crate::ui::theme::choice())
+                    {
+                        actions.push(SettingsAction::SetTheme(theme));
+                    }
+                    ui.add_space(22.0);
+                    if let Some(style) =
+                        crate::ui::settings::appearance::tabs(ui, input.tab_title_style)
+                    {
+                        actions.push(SettingsAction::SetTabTitleStyle(style));
+                    }
+                    if let Some(language) =
+                        crate::ui::settings::appearance::language(ui, input.language)
+                    {
+                        actions.push(SettingsAction::SetLanguage(language));
+                        // Going back to the language in use asks nothing.
+                        state.restart_prompt = language != crate::i18n::preference();
+                    }
+                    if let Some(timezone) = crate::ui::settings::appearance::timezone(
+                        ui,
+                        crate::model::timezone::active_timezone(),
+                    ) {
+                        actions.push(SettingsAction::SetChartTimezone(timezone));
+                    }
+                },
+            );
+        }
+        SettingsSection::PineStudio => {
+            crate::ui::settings::pine_studio::page(
+                &mut page,
+                section,
+                &mut state.pine_studio,
+                input.editor_themes,
+            );
+        }
+        SettingsSection::Alpaca => {
+            let store = AlpacaCredentialsStore::shared();
+            page_shell(
+                &mut page,
+                section,
+                tr!("Connect Alpaca to chart US stocks and ETFs in DegenView."),
+                |ui| api_keys::alpaca_body(ui, &mut state.api_keys, store),
+            );
+        }
+        SettingsSection::Oanda => {
+            let store = OandaCredentialsStore::shared();
+            page_shell(
+                &mut page,
+                section,
+                tr!("Connect Oanda to chart forex, metals and index CFDs in DegenView."),
+                |ui| api_keys::oanda_body(ui, &mut state.api_keys, store),
+            );
+        }
+        SettingsSection::Brokers => {
+            page_shell(
+                &mut page,
+                section,
+                tr!(
+                    "Connect a broker to trade for real from your charts. Paper trading is separate."
+                ),
+                |ui| {
+                    if let Some(prefs) = crate::ui::settings::brokers::body(
+                        ui,
+                        &mut state.brokers,
+                        input.trading_hub,
+                    ) {
+                        actions.push(SettingsAction::SetPaperPrefs(prefs));
+                    }
+                },
+            );
+        }
+        SettingsSection::CoinMarketCap => {
+            let store = CoinMarketCapKeyStore::shared();
+            page_shell(
+                &mut page,
+                section,
+                tr!("Market sentiment charts, with optional higher API rate limits."),
+                |ui| api_keys::coinmarketcap_body(ui, &mut state.api_keys, store),
+            );
+        }
+        SettingsSection::Ai => {
+            let mut ai_actions = Vec::new();
+            page_shell(
+                &mut page,
+                section,
+                tr!(
+                    "Describe a change and an AI model edits your Pine script, using your own API key."
+                ),
+                |ui| crate::ui::settings::ai::body(ui, &mut state.ai, &input.ai, &mut ai_actions),
+            );
+            actions.extend(ai_actions.into_iter().map(SettingsAction::Ai));
+        }
+        SettingsSection::SecEdgar => {
+            page_shell(
+                &mut page,
+                section,
+                tr!("Load earnings dates and company filings from the SEC."),
+                |ui| {
+                    if let Some(contact) = crate::ui::settings::sec_edgar::body(
+                        ui,
+                        &mut state.sec_edgar,
+                        input.sec_contact,
+                    ) {
+                        actions.push(SettingsAction::SetSecContact(contact));
+                    }
+                },
+            );
+        }
+        SettingsSection::Network => {
+            let mut network_actions = Vec::new();
+            page_shell(
+                &mut page,
+                section,
+                tr!(
+                    "Route DegenView's connections through a proxy, such as the one your VPN or network sets."
+                ),
+                |ui| {
+                    crate::ui::settings::network::body(
+                        ui,
+                        &mut state.network,
+                        &input.network,
+                        &mut network_actions,
+                    )
+                },
+            );
+            actions.extend(network_actions.into_iter().map(SettingsAction::Network));
+        }
+        SettingsSection::Offline => {
+            let mut offline_actions = Vec::new();
+            page_shell(
+                &mut page,
+                section,
+                tr!(
+                    "Keep a year of market data on this computer, and choose when DegenView runs live."
+                ),
+                |ui| crate::ui::settings::offline::body(ui, &mut state.offline, &mut offline_actions),
+            );
+            actions.extend(offline_actions.into_iter().map(SettingsAction::Offline));
+        }
+        SettingsSection::Notifications => {
+            page_shell(
+                &mut page,
+                section,
+                tr!("Choose how DegenView delivers price alerts and check on background delivery."),
+                |ui| notifications_page(ui, input, &mut actions),
+            );
+        }
+        SettingsSection::Storage => {
+            let mut storage_actions = Vec::new();
+            page_shell(
+                &mut page,
+                section,
+                tr!("Logos and lookups saved on this computer so they appear instantly."),
+                |ui| storage::body(ui, &mut state.storage, &mut storage_actions),
+            );
+            actions.extend(storage_actions.into_iter().map(SettingsAction::Storage));
+        }
+        SettingsSection::Mcp => {
+            let mut mcp_actions = Vec::new();
+            page_shell(&mut page, section, crate::platform::mcp_page_hint(), |ui| {
+                mcp::body(ui, &mut state.mcp, &input.mcp, &mut mcp_actions)
+            });
+            actions.extend(mcp_actions.into_iter().map(SettingsAction::Mcp));
+        }
+        SettingsSection::Snapshots => {
+            let mut snapshot_actions = Vec::new();
+            page_shell(
+                &mut page,
+                section,
+                tr!("Share a picture of a chart, and choose what it shows."),
+                |ui| {
+                    crate::ui::settings::snapshots::body(
+                        ui,
+                        &mut state.snapshots,
+                        &input.snapshots,
+                        &mut snapshot_actions,
+                    )
+                },
+            );
+            actions.extend(snapshot_actions.into_iter().map(SettingsAction::Snapshots));
+        }
+        SettingsSection::About => {
+            let about = crate::ui::settings::about::show(&mut page, input.updates);
+            if about.quit {
+                actions.push(SettingsAction::QuitForUpdate);
+            }
+            if let Some(channel) = about.channel {
+                actions.push(SettingsAction::SetUpdateChannel(channel));
+            }
+        }
+        SettingsSection::Sync => {
+            page_shell(
+                &mut page,
+                section,
+                tr!(
+                    "Keep your watchlists, layouts, drawings, templates, scripts, portfolios and paper trading the same on every Mac."
+                ),
+                |ui| crate::ui::settings::sync::body(ui, input.sync, input.now_ms),
+            );
+        }
+        SettingsSection::Webhooks => {
+            let mut webhook_actions = Vec::new();
+            page_shell(
+                &mut page,
+                section,
+                tr!(
+                    "Send alert messages to external HTTP endpoints, such as a trading bot or a chat channel."
+                ),
+                |ui| webhook_actions = settings::body(ui, &mut state.webhooks, &input.webhooks),
+            );
+            actions.extend(webhook_actions.into_iter().map(SettingsAction::Webhook));
+        }
+    }
+    ask_to_restart(ui.ctx(), state, &mut actions);
+    actions
+}
+
+/// After a language is picked: offers to restart now, since the language applies at the next start.
+/// "Later" leaves the choice saved; the language card does not ask again.
+fn ask_to_restart(
+    ctx: &egui::Context,
+    state: &mut SettingsState,
+    actions: &mut Vec<SettingsAction>,
+) {
+    if !state.restart_prompt {
+        return;
+    }
+    let outcome = kit::alert(
+        ctx,
+        egui::Id::new("settings-language-restart"),
+        &kit::Alert {
+            icon: Icon::Cycle,
+            tint: kit::ORANGE,
+            title: tr!("Restart to change the language?"),
+            message: tr!("DegenView will close and reopen."),
+            accept: tr!("Restart Now"),
+            dismiss: tr!("Later"),
+            cautious: false,
+        },
+    );
+    match outcome {
+        Some(kit::ConfirmOutcome::Confirmed) => {
+            state.restart_prompt = false;
+            actions.push(SettingsAction::Restart);
+        }
+        Some(kit::ConfirmOutcome::Cancelled) => state.restart_prompt = false,
+        None => {}
+    }
+}
+
+/// The rows of icon-and-title sections: flat, the selected one lightly filled.
+/// From one sidebar row's top to the next: every section fits the smallest window.
+pub(super) const SIDEBAR_ROW: f32 = 29.0;
+pub(super) const SIDEBAR_TOP: f32 = 10.0;
+
+fn horizontal_section_strip(ui: &mut egui::Ui, state: &mut SettingsState) {
+    egui::ScrollArea::horizontal()
+        .id_salt("settings-section-strip")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.add_space(8.0);
+                for section in SettingsSection::visible() {
+                    let selected = state.section == section;
+                    let title = kit::galley(
+                        ui,
+                        section.title(),
+                        kit::size::BODY,
+                        if selected { kit::MEDIUM } else { kit::REGULAR },
+                        theme::text_primary(),
+                        240.0,
+                    );
+                    let width = 12.0 + 16.0 + 6.0 + title.size().x + 12.0;
+                    let (rect, response) =
+                        ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
+                    let response = crate::ui::accessibility::label(response, section.title());
+                    if selected {
+                        ui.painter()
+                            .rect_filled(rect, 6.0, theme::selected_tint(false));
+                    } else if response.hovered() {
+                        ui.painter().rect_filled(rect, 6.0, kit::primary(0.06));
+                    }
+                    let icon = Rect::from_center_size(
+                        Pos2::new(rect.left() + 12.0 + 8.0, rect.center().y),
+                        Vec2::splat(16.0),
+                    );
+                    icons::paint(
+                        ui.painter(),
+                        icon,
+                        section.icon(),
+                        if selected {
+                            theme::text_primary()
+                        } else {
+                            theme::text_secondary()
+                        },
+                    );
+                    ui.painter().galley(
+                        Pos2::new(icon.right() + 6.0, rect.center().y - title.size().y / 2.0),
+                        title,
+                        Color32::WHITE,
+                    );
+                    if response.clicked() {
+                        state.section = section;
+                    }
+                }
+                ui.add_space(8.0);
+            });
+        });
+}
+
+fn sidebar(ui: &mut egui::Ui, state: &mut SettingsState) {
+    let area = ui.max_rect();
+    let count = SettingsSection::visible().count() as f32;
+    let needed_height = SIDEBAR_TOP * 2.0 + count * SIDEBAR_ROW;
+    if cfg!(target_os = "android") && area.height() < needed_height {
+        egui::ScrollArea::vertical()
+            .id_salt("settings-sidebar-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(SIDEBAR_TOP);
+                for section in SettingsSection::visible() {
+                    let (row_rect, response) = ui.allocate_exact_size(
+                        Vec2::new(area.width(), SIDEBAR_ROW),
+                        Sense::click(),
+                    );
+                    let rect = Rect::from_min_size(
+                        Pos2::new(row_rect.left() + 10.0, row_rect.top()),
+                        Vec2::new((row_rect.width() - 20.0).max(40.0), SIDEBAR_ROW - 1.0),
+                    );
+                    let response = crate::ui::accessibility::label(response, section.title());
+                    let selected = state.section == section;
+                    let painter = ui.painter();
+                    if selected {
+                        painter.rect_filled(rect, 6.0, theme::selected_tint(false));
+                    } else if response.hovered() {
+                        painter.rect_filled(rect, 6.0, kit::primary(0.06));
+                    }
+                    let icon = Rect::from_center_size(
+                        Pos2::new(rect.left() + 20.0, rect.center().y),
+                        Vec2::splat(16.0),
+                    );
+                    icons::paint(
+                        painter,
+                        icon,
+                        section.icon(),
+                        if selected {
+                            theme::text_primary()
+                        } else {
+                            theme::text_secondary()
+                        },
+                    );
+                    let title = kit::galley(
+                        ui,
+                        section.title(),
+                        kit::size::BODY,
+                        if selected { kit::MEDIUM } else { kit::REGULAR },
+                        theme::text_primary(),
+                        rect.width() - 52.0,
+                    );
+                    ui.painter().galley(
+                        Pos2::new(icon.right() + 12.0, rect.center().y - title.size().y / 2.0),
+                        title,
+                        Color32::WHITE,
+                    );
+                    if response.clicked() {
+                        state.section = section;
+                    }
+                }
+                ui.add_space(SIDEBAR_TOP);
+            });
+        return;
+    }
+    let mut y = area.top() + SIDEBAR_TOP;
+    for section in SettingsSection::visible() {
+        let rect = Rect::from_min_size(
+            Pos2::new(area.left() + 10.0, y),
+            Vec2::new(area.width() - 20.0, SIDEBAR_ROW - 1.0),
+        );
+        y += SIDEBAR_ROW;
+        let response = ui
+            .interact(
+                rect,
+                egui::Id::new(("settings-section", section.key())),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let response = crate::ui::accessibility::label(response, section.title());
+        let selected = state.section == section;
+        let painter = ui.painter();
+        if selected {
+            painter.rect_filled(rect, 6.0, theme::selected_tint(false));
+        } else if response.hovered() {
+            painter.rect_filled(rect, 6.0, kit::primary(0.06));
+        }
+        // A plain icon, no tile or colour behind it: the selected row says which page is open.
+        let icon = Rect::from_center_size(
+            Pos2::new(rect.left() + 12.0 + 8.0, rect.center().y),
+            Vec2::splat(16.0),
+        );
+        icons::paint(
+            painter,
+            icon,
+            section.icon(),
+            if selected {
+                theme::text_primary()
+            } else {
+                theme::text_secondary()
+            },
+        );
+        let title = kit::galley(
+            ui,
+            section.title(),
+            kit::size::BODY,
+            if selected { kit::MEDIUM } else { kit::REGULAR },
+            theme::text_primary(),
+            rect.width() - 52.0,
+        );
+        ui.painter().galley(
+            Pos2::new(icon.right() + 12.0, rect.center().y - title.size().y / 2.0),
+            title,
+            Color32::WHITE,
+        );
+        if response.clicked() {
+            state.section = section;
+        }
+    }
+}
+
+/// One page: the header (the picture, the title and a line about the page) and the scrolling
+/// content. A page has no bar under it: no Save button, because a setting is saved as it is
+/// changed, and its other actions sit in the content they act on.
+pub(in crate::ui) fn page_shell(
+    ui: &mut egui::Ui,
+    section: SettingsSection,
+    subtitle: &str,
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    let body_rect = ui.max_rect();
+    let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body_rect));
+    egui::ScrollArea::vertical()
+        .id_salt(("settings-page", section.key()))
+        .auto_shrink([false, false])
+        .show(&mut body_ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::same(INSET as i8))
+                .show(ui, |ui| {
+                    ui.set_width(body_rect.width() - INSET * 2.0 - 8.0);
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+                    page_header(ui, section, subtitle);
+                    ui.add_space(18.0);
+                    body(ui);
+                });
+        });
+}
+
+/// `SheetHeader`, with the section's picture in place of an icon badge: the picture, the page
+/// title and its description, which wraps (a longer language takes more lines, and the header
+/// grows to fit them).
+pub(in crate::ui) fn page_header(ui: &mut egui::Ui, section: SettingsSection, subtitle: &str) {
+    let art_size = crate::ui::settings::art::SIZE;
+    let left_gap = 16.0;
+    let width = ui.available_width() - art_size.x - left_gap;
+    let title = kit::galley(
+        ui,
+        section.title(),
+        kit::size::TITLE2 + 3.0,
+        kit::SEMIBOLD,
+        theme::text_primary(),
+        width,
+    );
+    let detail = kit::paragraph(
+        ui,
+        subtitle,
+        kit::size::SUBHEADLINE + 1.0,
+        kit::REGULAR,
+        theme::text_secondary(),
+        width,
+    );
+    let text_height = title.size().y + 2.0 + detail.size().y;
+    let (row, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), art_size.y.max(text_height)),
+        Sense::hover(),
+    );
+    let art = Rect::from_min_size(
+        Pos2::new(row.min.x, row.center().y - art_size.y / 2.0),
+        art_size,
+    );
+    crate::ui::settings::art::paint(ui, art, section);
+    let left = art.right() + left_gap;
+    let top = row.center().y - text_height / 2.0;
+    let title_height = title.size().y;
+    ui.painter()
+        .galley(Pos2::new(left, top), title, theme::text_primary());
+    ui.painter().galley(
+        Pos2::new(left, top + title_height + 2.0),
+        detail,
+        theme::text_secondary(),
+    );
+}
+
+/// A titled group inside a page: heading, optional description, then its content.
+pub(in crate::ui) fn section(
+    ui: &mut egui::Ui,
+    title: &str,
+    subtitle: Option<&str>,
+    content: impl FnOnce(&mut egui::Ui),
+) {
+    ui.label(kit::text(
+        title,
+        kit::size::HEADLINE,
+        kit::BOLD,
+        theme::text_primary(),
+    ));
+    if let Some(subtitle) = subtitle {
+        ui.add_space(2.0);
+        ui.add(
+            egui::Label::new(kit::text(
+                subtitle,
+                kit::size::SUBHEADLINE + 1.0,
+                kit::REGULAR,
+                theme::text_secondary(),
+            ))
+            .wrap(),
+        );
+    }
+    ui.add_space(10.0);
+    content(ui);
+    ui.add_space(18.0);
+}
+
+/// The quiet rounded card settings content sits in.
+pub(in crate::ui) fn card(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    kit::card_frame(false).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 12.0;
+        content(ui);
+    });
+}
+
+impl NotificationSwitch {
+    fn icon(self) -> Icon {
+        match self {
+            Self::Delivery => Icon::BellBadge,
+            Self::Sound => Icon::SpeakerWave,
+            Self::InAppBanners => Icon::RectTop,
+            Self::MacosNotifications => Icon::MacWindow,
+        }
+    }
+}
+
+fn notifications_page(ui: &mut egui::Ui, input: &SettingsInput, actions: &mut Vec<SettingsAction>) {
+    section(ui, tr!("Delivery"), None, |ui| {
+        for (index, switch) in NotificationSwitch::available().enumerate() {
+            if index > 0 {
+                ui.add_space(10.0);
+            }
+            card::card(
+                ui,
+                switch.icon(),
+                switch.title(),
+                Some(switch.hint()),
+                |ui| {
+                    let mut value = switch.get(input.notifications);
+                    if card::switch(ui, &mut value) {
+                        actions.push(SettingsAction::UpdateNotifications(
+                            switch.set(input.notifications, value),
+                        ));
+                    }
+                },
+            );
+        }
+    });
+
+    section(ui, tr!("Paper trading"), None, |ui| {
+        card::card(
+            ui,
+            Icon::SpeakerWave,
+            tr!("Fill sound"),
+            Some(tr!("Play a sound when a paper order is filled.")),
+            |ui| {
+                let prefs = input.trading_hub.paper_prefs();
+                let mut value = prefs.fill_sound;
+                if card::switch(ui, &mut value) {
+                    actions.push(SettingsAction::SetPaperPrefs(
+                        crate::model::paper::prefs::PaperPrefs { fill_sound: value },
+                    ));
+                }
+            },
+        );
+    });
+
+    // The background agent, Login Items and the permission prompt are macOS services.
+    if !platform::has_system_notifications() {
+        return;
+    }
+    section(
+        ui,
+        tr!("Background agent"),
+        Some(tr!("Keeps alerts evaluating while DegenView is closed.")),
+        |ui| {
+            let health = input.health;
+            card(ui, |ui| {
+                row(ui, tr!("Status"), |ui| {
+                    kit::status_badge(
+                        ui,
+                        service_label(health.service_state),
+                        service_tone(health.service_state),
+                    );
+                });
+                kit::divider(ui);
+                row(ui, tr!("Notification permission"), |ui| {
+                    kit::status_badge(
+                        ui,
+                        permission_label(health.notification_permission),
+                        permission_tone(health.notification_permission),
+                    );
+                });
+                if let Some(heartbeat) = health.heartbeat_ms {
+                    kit::divider(ui);
+                    row(ui, tr!("Last heartbeat"), |ui| {
+                        ui.label(kit::text(
+                            relative_time(input.now_ms, heartbeat),
+                            kit::size::BODY,
+                            kit::REGULAR,
+                            theme::text_secondary(),
+                        ));
+                    });
+                }
+                for provider in &health.providers {
+                    kit::divider(ui);
+                    let listing = Listing::new(provider.source, provider.market);
+                    row(ui, &labels::listing(listing), |ui| {
+                        kit::status_badge(
+                            ui,
+                            &provider_label(
+                                provider.last_error.as_deref(),
+                                provider.last_successful_quote_ms.is_some(),
+                            ),
+                            if provider.last_error.is_none() {
+                                Tone::Good
+                            } else {
+                                Tone::Bad
+                            },
+                        );
+                    });
+                }
+            });
+            if !health.unreconciled_gaps.is_empty() {
+                ui.add_space(10.0);
+                kit::notice_card(
+                    ui,
+                    Icon::TriangleFill,
+                    kit::ORANGE,
+                    &gaps_title(health.unreconciled_gaps.len()),
+                    None,
+                    None,
+                );
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                // Registration and Login Items only mean something once an agent is embedded.
+                let has_agent = !matches!(
+                    health.service_state,
+                    AlertServiceState::NotFound | AlertServiceState::Unavailable
+                );
+                if has_agent {
+                    if kit::push_button(ui, None, tr!("Retry Registration"), true).clicked() {
+                        actions.push(SettingsAction::RetryRegistration);
+                    }
+                    if kit::push_button(ui, None, tr!("Login Items Settings"), true).clicked() {
+                        actions.push(SettingsAction::OpenLoginItems);
+                    }
+                }
+                if kit::push_button(ui, None, tr!("Notification Settings"), true).clicked() {
+                    actions.push(SettingsAction::OpenNotificationSettings);
+                }
+            });
+            ui.add_space(10.0);
+            ui.add(
+                egui::Label::new(kit::text(
+                    tr!("If the background item is disabled or unavailable, alerts keep evaluating while DegenView is open."),
+                    kit::size::CAPTION + 0.5,
+                    kit::REGULAR,
+                    theme::text_secondary(),
+                ))
+                .wrap(),
+            );
+        },
+    );
+}
+
+pub(in crate::ui) fn row(ui: &mut egui::Ui, title: &str, value: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(22.0);
+        ui.label(kit::text(
+            title,
+            kit::size::SUBHEADLINE + 1.0,
+            kit::REGULAR,
+            theme::text_primary(),
+        ));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), value);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The AI page as the user saw it fail: a provider's paragraph as the Test Connection result.
+    /// The paragraph shows as a card, and the page has no bar under it, in both themes.
+    #[test]
+    fn the_ai_page_shows_a_long_error_as_a_card_and_has_no_bar_under_it() {
+        use crate::service::keychain::ai_keys::AiKeyStore;
+        use crate::service::llm::prefs::AiPrefs;
+        use crate::ui::render_tests::{Screen, gallery_dir};
+        use crate::ui::settings::ai::{self, AiSettingsInput};
+        use crate::ui::settings::card::StatusMessage;
+        use crate::ui::theme::AppTheme;
+        let _theme = crate::ui::theme::RestoreDefaultTheme;
+        let failure = crate::service::llm::sample::server_error().report();
+        let _ = AiKeyStore::shared();
+        for (name, app_theme) in [("dark", AppTheme::Dark), ("light", AppTheme::Light)] {
+            let mut screen = Screen::new(WINDOW_SIZE - Vec2::new(SIDEBAR_WIDTH, 0.0));
+            theme::apply(&screen.ctx, app_theme);
+            let prefs = AiPrefs::default();
+            let mut state = ai::AiSettingsState::default();
+            state.status = Some(StatusMessage::failure(failure.clone()));
+            let mut actions = Vec::new();
+            let mut last = None;
+            for _ in 0..3 {
+                last = Some(screen.run(Vec::new(), |ui| {
+                    let mut page = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+                    page_shell(&mut page, SettingsSection::Ai, "Describe a change and an AI model edits your Pine script, using your own API key.", |ui| {
+                        ai::body(ui, &mut state, &AiSettingsInput { prefs: &prefs }, &mut actions)
+                    });
+                }));
+            }
+            assert!(
+                state.status.is_some(),
+                "{name}: nothing dismissed the error"
+            );
+            if gallery_dir().is_some() {
+                screen.save(&format!("settings-ai-{name}"), last.expect("a frame"));
+            }
+        }
+    }
+
+    /// The Appearance page (theme and tab tiles) and the headers of Notifications and Snapshots,
+    /// drawn in both themes; with `DEGENVIEW_GALLERY_DIR` set they are written out to look at.
+    #[test]
+    fn the_appearance_page_and_the_green_headers_draw_in_both_themes() {
+        use crate::ui::render_tests::{Screen, gallery_dir};
+        use crate::ui::theme::AppTheme;
+        let _theme = crate::ui::theme::RestoreDefaultTheme;
+        for (name, app_theme) in [("dark", AppTheme::Dark), ("light", AppTheme::Light)] {
+            let mut screen = Screen::new(WINDOW_SIZE - Vec2::new(SIDEBAR_WIDTH, 0.0));
+            theme::apply(&screen.ctx, app_theme);
+            let mut last = None;
+            for _ in 0..3 {
+                last = Some(screen.run(Vec::new(), |ui| {
+                    let mut page = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+                    page_shell(
+                        &mut page,
+                        SettingsSection::Appearance,
+                        "Choose how DegenView looks.",
+                        |ui| {
+                            crate::ui::settings::appearance::body(ui, theme::choice());
+                            ui.add_space(22.0);
+                            crate::ui::settings::appearance::tabs(
+                                ui,
+                                crate::model::tab::title::TabTitleStyle::SymbolOnly,
+                            );
+                        },
+                    );
+                }));
+            }
+            if gallery_dir().is_some() {
+                screen.save(
+                    &format!("settings-appearance-{name}"),
+                    last.expect("a frame"),
+                );
+            }
+            for section in [SettingsSection::Notifications, SettingsSection::Snapshots] {
+                let mut screen = Screen::new(Vec2::new(420.0, 120.0));
+                theme::apply(&screen.ctx, app_theme);
+                let mut last = None;
+                for _ in 0..3 {
+                    last = Some(screen.run(Vec::new(), |ui| {
+                        page_header(ui, section, "How alerts are delivered.");
+                    }));
+                }
+                if gallery_dir().is_some() {
+                    screen.save(
+                        &format!("settings-header-{}-{name}", section.key()),
+                        last.expect("a frame"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Every page opens with a picture of the same size, so the controls start at the same height,
+    /// even where the narrowest page makes the subtitle wrap.
+    #[test]
+    fn every_page_header_takes_the_pictures_height() {
+        use crate::ui::render_tests::Screen;
+        for width in [320.0_f32, 600.0] {
+            for section in SettingsSection::ALL {
+                let mut screen = Screen::new(Vec2::new(width, 200.0));
+                let mut height = 0.0;
+                screen.run(Vec::new(), |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    let top = ui.cursor().top();
+                    page_header(
+                        ui,
+                        section,
+                        "A long description of what this page is for, which wraps on a narrow page.",
+                    );
+                    height = ui.cursor().top() - top;
+                });
+                assert!(
+                    (height - crate::ui::settings::art::SIZE.y).abs() < 0.5,
+                    "{section:?} at {width}: {height}"
+                );
+            }
+        }
+    }
+
+    /// The Appearance page with its language card in `locale`, drawn until it settles: the choice
+    /// the language card made (none, nothing is clicked), and the last frame.
+    fn draw_appearance_page(
+        screen: &mut crate::ui::render_tests::Screen,
+        locale: crate::i18n::Locale,
+    ) -> (Option<crate::i18n::Preference>, egui::FullOutput) {
+        use crate::i18n::{Preference, with_locale};
+        let mut chosen = None;
+        let mut last = None;
+        with_locale(locale, || {
+            for _ in 0..3 {
+                last = Some(screen.run(Vec::new(), |ui| {
+                    let mut page = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+                    page_shell(
+                        &mut page,
+                        SettingsSection::Appearance,
+                        crate::i18n::tr!(
+                            "Choose how DegenView looks across every window and chart."
+                        ),
+                        |ui| {
+                            crate::ui::settings::appearance::body(ui, theme::choice());
+                            ui.add_space(22.0);
+                            crate::ui::settings::appearance::tabs(
+                                ui,
+                                crate::model::tab::title::TabTitleStyle::Full,
+                            );
+                            chosen = crate::ui::settings::appearance::language(
+                                ui,
+                                Preference::Fixed(locale),
+                            );
+                        },
+                    );
+                }));
+            }
+        });
+        (chosen, last.expect("a frame"))
+    }
+
+    /// The Appearance page in the pseudo-locale, with its language card: every word of it is put
+    /// through `tr!`, so none shows without accents and brackets, and the longer text (40% more)
+    /// wraps or makes room, and is never cut.
+    #[test]
+    fn the_appearance_page_draws_in_the_pseudo_locale() {
+        use crate::i18n::{Locale, with_locale};
+        use crate::ui::render_tests::{Screen, gallery_dir};
+        let _theme = crate::ui::theme::RestoreDefaultTheme;
+        // Taller than the window, so the language card at the foot of the page is in the picture.
+        let mut screen = Screen::new(WINDOW_SIZE - Vec2::new(SIDEBAR_WIDTH, -320.0));
+        theme::apply(&screen.ctx, crate::ui::theme::AppTheme::Dark);
+        let (chosen, last) = draw_appearance_page(&mut screen, Locale::PSEUDO);
+        with_locale(Locale::PSEUDO, || {
+            assert!(SettingsSection::Appearance.title().starts_with('['));
+        });
+        // Nothing was clicked, and nothing was cut.
+        assert_eq!(chosen, None);
+        assert_eq!(Screen::truncated_text(&last), Vec::<String>::new());
+        if gallery_dir().is_some() {
+            screen.save("settings-appearance-pseudo", last);
+        }
+    }
+
+    /// The same page in English shows every word too: the check that finds a label cut in a longer
+    /// language also finds one cut in the language the interface is written in.
+    #[test]
+    fn the_appearance_page_shows_every_word_in_english() {
+        use crate::i18n::Locale;
+        use crate::ui::render_tests::Screen;
+        let _theme = crate::ui::theme::RestoreDefaultTheme;
+        let mut screen = Screen::new(WINDOW_SIZE - Vec2::new(SIDEBAR_WIDTH, -320.0));
+        theme::apply(&screen.ctx, crate::ui::theme::AppTheme::Dark);
+        let (_, last) = draw_appearance_page(&mut screen, Locale::ENGLISH);
+        assert_eq!(Screen::truncated_text(&last), Vec::<String>::new());
+    }
+
+    /// One frame of the restart question, with `events` arriving in it.
+    fn restart_question_frame(
+        ctx: &egui::Context,
+        state: &mut SettingsState,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> Vec<SettingsAction> {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        let mut output = ctx.run_ui(raw, |ui| ask_to_restart(ui.ctx(), state, &mut actions));
+        // Nothing paints the textures this frame asked for.
+        output.textures_delta.clear();
+        actions
+    }
+
+    fn key_press(pressed: bool) -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: Some(egui::Key::Escape),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn nothing_is_asked_until_a_language_is_picked() {
+        let ctx = egui::Context::default();
+        let mut state = SettingsState::default();
+        for step in 0..3 {
+            assert!(
+                restart_question_frame(&ctx, &mut state, f64::from(step) * 0.1, vec![]).is_empty()
+            );
+        }
+        assert!(!state.restart_prompt);
+    }
+
+    #[test]
+    fn later_closes_the_question_and_asks_for_no_restart() {
+        let ctx = egui::Context::default();
+        let mut state = SettingsState {
+            restart_prompt: true,
+            ..SettingsState::default()
+        };
+        for step in 0..3 {
+            let actions = restart_question_frame(&ctx, &mut state, f64::from(step) * 0.1, vec![]);
+            assert!(actions.is_empty());
+        }
+        assert!(state.restart_prompt, "it waits for an answer");
+        // Escape dismisses the dialog.
+        let mut actions = restart_question_frame(&ctx, &mut state, 0.4, vec![key_press(true)]);
+        actions.extend(restart_question_frame(
+            &ctx,
+            &mut state,
+            0.5,
+            vec![key_press(false)],
+        ));
+        assert!(actions.is_empty(), "{actions:?}");
+        assert!(!state.restart_prompt);
+    }
+
+    #[test]
+    fn restart_now_asks_the_host_to_restart() {
+        let ctx = egui::Context::default();
+        let mut state = SettingsState {
+            restart_prompt: true,
+            ..SettingsState::default()
+        };
+        for step in 0..3 {
+            restart_question_frame(&ctx, &mut state, f64::from(step) * 0.1, vec![]);
+        }
+        let enter = |pressed| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut actions = restart_question_frame(&ctx, &mut state, 0.4, vec![enter(true)]);
+        actions.extend(restart_question_frame(
+            &ctx,
+            &mut state,
+            0.5,
+            vec![enter(false)],
+        ));
+        assert!(
+            matches!(actions.as_slice(), [SettingsAction::Restart]),
+            "{actions:?}"
+        );
+        assert!(!state.restart_prompt);
+    }
+
+    #[test]
+    fn sections_have_unique_keys_and_open_on_appearance() {
+        let keys: std::collections::HashSet<_> = SettingsSection::ALL
+            .iter()
+            .map(|section| section.key())
+            .collect();
+        assert_eq!(keys.len(), SettingsSection::ALL.len());
+        // Swift opens Settings on Appearance, first in the sidebar.
+        assert_eq!(SettingsSection::default(), SettingsSection::Appearance);
+        assert_eq!(SettingsSection::ALL[0], SettingsSection::Appearance);
+        assert_eq!(SettingsSection::Webhooks.title(), "Webhooks");
+        assert_eq!(SettingsSection::Storage.title(), "Storage");
+        // Storage sits before About, which stays last.
+        assert_eq!(
+            SettingsSection::ALL[SettingsSection::ALL.len() - 1],
+            SettingsSection::About
+        );
+        let tints: std::collections::HashSet<_> = SettingsSection::ALL
+            .iter()
+            .map(|section| section.tint())
+            .collect();
+        assert_eq!(
+            tints.len(),
+            SettingsSection::ALL.len(),
+            "each badge is distinct"
+        );
+        assert_ne!(
+            SettingsSection::Notifications.tint(),
+            SettingsSection::Webhooks.tint()
+        );
+    }
+
+    #[test]
+    fn the_agent_state_reads_in_words_and_tones() {
+        use AlertServiceState::*;
+        for (state, label, tone) in [
+            (Enabled, "Running in background", Tone::Good),
+            (
+                RequiresApproval,
+                "Needs approval in Login Items",
+                Tone::Warning,
+            ),
+            (Disabled, "Foreground only", Tone::Neutral),
+            (NotFound, "Agent not embedded", Tone::Bad),
+            (Failed, "Registration failed", Tone::Bad),
+            (Unavailable, "Unavailable", Tone::Neutral),
+        ] {
+            assert_eq!(service_label(state), label);
+            assert_eq!(service_tone(state), tone);
+        }
+    }
+
+    #[test]
+    fn notification_permission_reads_in_words_and_tones() {
+        use AlertNotificationPermission::*;
+        for (permission, label, tone) in [
+            (Authorized, "Authorized", Tone::Good),
+            (Provisional, "Provisional", Tone::Good),
+            (Ephemeral, "Ephemeral", Tone::Good),
+            (Denied, "Denied", Tone::Bad),
+            (NotDetermined, "Not requested", Tone::Neutral),
+            (Unknown, "Unknown", Tone::Neutral),
+        ] {
+            assert_eq!(permission_label(permission), label);
+            assert_eq!(permission_tone(permission), tone);
+        }
+    }
+
+    #[test]
+    fn provider_lines_say_why_or_that_all_is_well() {
+        assert_eq!(provider_label(Some("Rate limited"), true), "Rate limited");
+        assert_eq!(provider_label(None, true), "Healthy");
+        assert_eq!(provider_label(None, false), "Waiting for data");
+        assert_eq!(gaps_title(1), "1 unreconciled data gap");
+        assert_eq!(gaps_title(3), "3 unreconciled data gaps");
+    }
+
+    #[test]
+    fn each_switch_changes_only_its_own_setting() {
+        let base = AlertNotificationSettings::default();
+        for switch in NotificationSwitch::ALL {
+            assert!(switch.get(&base), "{} starts on", switch.title());
+            let off = switch.set(&base, false);
+            assert!(!switch.get(&off));
+            let others_on = NotificationSwitch::ALL
+                .iter()
+                .filter(|other| **other != switch)
+                .all(|other| other.get(&off));
+            assert!(
+                others_on,
+                "turning {} off touched another switch",
+                switch.title()
+            );
+            assert_eq!(switch.set(&off, true), base);
+        }
+        assert!(NotificationSwitch::Delivery.hint().contains("armed alerts"));
+        assert_eq!(
+            NotificationSwitch::MacosNotifications.title(),
+            "macOS Notifications"
+        );
+    }
+}

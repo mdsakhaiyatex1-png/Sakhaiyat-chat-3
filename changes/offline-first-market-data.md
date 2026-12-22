@@ -1,0 +1,1 @@
+new: Offline mode keeps a year of minute data for XAUUSD and EURUSD on the device (Dukascopy), with a download page behind the sidebar's new bottom-left download button; when live, charts fill from the store first, then Dukascopy, with an optional Exness API `api` file correcting the newest minutes.

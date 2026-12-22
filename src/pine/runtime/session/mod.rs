@@ -1,0 +1,335 @@
+//! Interprets a compiled Pine program bar by bar. Ported from `PineRuntimeSession.swift` +
+//! `+Expressions`/`+Statements`/`+Calls`/`+Market`. Builtin handlers live in their own modules
+//! (`builtins::array`, `strategy::builtins`, `ta`, `math`, `strings`, …); the plain-value builtins
+//! are `scalar`'s.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, atomic::AtomicBool};
+use std::time::{Duration, Instant};
+
+use super::fast_hash::FastMap;
+use super::state::{AlertEvent, RuntimeState};
+use super::support::{LibraryLinkage, SecurityDataProvider};
+use super::types::{Flow, RuntimeFunction};
+use super::value::RuntimeValue;
+use crate::pine::compiler::program::{CompiledProgram, InputValue, SymbolInfo};
+use crate::pine::outputs::drawings;
+use crate::pine::{Diagnostic, Limits};
+use degenview_market_core::Kline;
+
+mod bookkeeping;
+mod build;
+mod calls;
+mod expressions;
+mod hooks;
+mod running;
+mod scalar;
+mod statements;
+
+/// The `strategy.*` readings a strategy keeps a history of, so `strategy.position_size[1]` works.
+const STRATEGY_SERIES: [&str; 5] = [
+    "strategy.position_size",
+    "strategy.position_avg_price",
+    "strategy.equity",
+    "strategy.netprofit",
+    "strategy.openprofit",
+];
+
+/// Namespaces whose members are values the engine computes, not named constants.
+const VARIABLE_NAMESPACES: [&str; 8] = [
+    "ta",
+    "syminfo",
+    "barstate",
+    "timeframe",
+    "chart",
+    "request",
+    "ticker",
+    "math",
+];
+
+pub(crate) const INTERNAL_PREFIX: &str = "\u{0}";
+const DEFAULT_MINTICK: f64 = 0.01;
+
+/// What a hooked session carries: a debugger or a profiler, never both. A session without either
+/// has `hooks: None`, the one thing the statement loop tests.
+enum Hooks {
+    Debug(crate::pine::debug::DebugRuntime),
+    Profile(crate::pine::profile::ProfileRuntime),
+}
+
+pub struct Session {
+    pub program: CompiledProgram,
+    pub inputs: HashMap<String, InputValue>,
+    pub limits: Limits,
+    pub symbol: SymbolInfo,
+    pub functions: FastMap<String, RuntimeFunction>,
+    pub methods: FastMap<String, Vec<RuntimeFunction>>,
+    /// The script's own top-level functions and methods in declaration order, which is what a call's
+    /// `target` indexes.
+    pub(crate) callables: Vec<RuntimeFunction>,
+    /// Functions declared more than once with different parameter types, by registry key.
+    pub overloads: FastMap<String, Vec<RuntimeFunction>>,
+    pub types: FastMap<String, Vec<crate::pine::syntax::ast::TypeField>>,
+    pub enums: FastMap<String, Vec<crate::pine::syntax::ast::EnumMember>>,
+    /// Call site of each `input.*` call to the id of its input, which values are kept under.
+    pub input_ids: HashMap<usize, String>,
+    /// The variables those calls declare: the same on every bar.
+    pub input_variables: HashSet<String>,
+    pub linkage: LibraryLinkage,
+    pub security_data: Option<Box<dyn SecurityDataProvider>>,
+    pub security_series: HashMap<super::support::SecurityKey, SeriesAnswer>,
+    /// How long a series the provider did not give is not asked for again (see [`SeriesAnswer`]).
+    pub security_retry_after: Duration,
+    /// How old a series the provider gave may be before a realtime tick asks for it again, so a
+    /// finer or foreign series learns of the candles that opened since (see [`SeriesAnswer`]).
+    pub security_live_refresh: Duration,
+    pub library_constants: FastMap<String, RuntimeValue>,
+    pub constants_in_progress: HashSet<String>,
+    /// Whether `working` is marked: it holds a bar that is not confirmed on top of the confirmed
+    /// ones, which `discard_uncommitted` takes back (`runtime::rewind`). A history replay runs
+    /// unmarked, as it settles a failure by running again.
+    uncommitted: bool,
+    pub working: RuntimeState,
+    /// Frees the collections and objects a state can no longer reach.
+    pub(crate) reclaim: super::reclaim::Reclaimer,
+    pub intrabar: FastMap<String, RuntimeValue>,
+    /// What a `varip` variable or `varip` field holds beyond a handle, taken at the end of each
+    /// unconfirmed tick and put back at the start of the next, because the objects live in the
+    /// rolled-back state. Cleared with `intrabar`.
+    intrabar_objects: Vec<IntrabarObject>,
+    /// Scratch for the key a `varip` name is kept under, so reading it does not allocate.
+    intrabar_key: String,
+    /// Set when the script fails at run time: it stays stopped, as in TradingView, until `reset`.
+    halted: Option<Diagnostic>,
+    /// True while `load_history` replays bars: a failed bar is then settled once, afterwards, instead
+    /// of keeping a copy of the state before every bar.
+    bulk_replay: bool,
+    /// For each script type with a `varip` field, those fields' names. Empty for most scripts.
+    varip_fields: Vec<(String, Vec<String>)>,
+    pub last_open_time: Option<i64>,
+    pub security_globals: Option<FastMap<String, RuntimeValue>>,
+    /// For each `request.security` expression, the statements that compute the script variables it
+    /// reads, run on the requested series before it (`security_slice`).
+    pub(crate) security_slices: super::security_slice::Slices,
+    /// The chart's foreground and background (`chart.fg_color`, `chart.bg_color`).
+    pub theme: crate::pine::compiler::program::ChartTheme,
+    /// Builtin variable names (`low`) the script declares itself: removed at the start of each bar so
+    /// a read before the declaration still means the builtin.
+    shadowing_builtins: Vec<String>,
+    /// Builtin variables the program reads a history of (`hlcc4[1]`, `ta.tr[1]`,
+    /// `strategy.closedtrades[1]`) that `commit_histories` does not record on its own. Each is read at
+    /// the end of every confirmed bar and kept like a variable. Empty for most scripts.
+    history_builtins: Vec<String>,
+    /// Tests only: ignore every call's `route` and `target`, so a run can be compared with the
+    /// chain's, which finds functions and methods by name.
+    #[cfg(any(test, feature = "corpus"))]
+    pub(crate) ignore_routes: bool,
+    /// How many `request.*` expressions the running code is inside of.
+    pub security_depth: usize,
+    pub last_bar_index: i64,
+    pub last_bar_time: Option<i64>,
+    pub first_bar_time: Option<i64>,
+    /// Where the history the chart was loaded with ends (`load_history`): the close of its last bar,
+    /// the open of the live bar that may follow. None until a history is loaded.
+    ///
+    /// With a live bar after the history it is the moment of the load when `now_ms` is known, which
+    /// lies inside that bar: the series a request reads split into history and realtime there, not
+    /// where the chart's bars do.
+    pub history_end: Option<i64>,
+    /// The wall-clock time of the run (the app's update), when known. Not reset with the history.
+    pub now_ms: Option<i64>,
+    pub visible_range: Option<(i64, i64)>,
+    pub last_committed_open_time: Option<i64>,
+    pub once_per_bar_ledger: HashSet<usize>,
+    pub emitted_alerts: Vec<AlertEvent>,
+    /// The messages of `log.*()` calls. Not part of the rolled-back state: a realtime bar's messages
+    /// outlive the bar's rollback.
+    pub logs: crate::pine::logs::LogSink,
+    pub mintick: f64,
+    /// The footprints `request.footprint()` built. Not part of the rolled-back state: they follow
+    /// from the candles, and a handle names a bar, not an object.
+    pub(crate) footprints: crate::pine::footprint::call::FootprintCache,
+    /// The confirmed bars of the series now running, kept only for a script that calls
+    /// `request.security`: a call site that did not run on a bar still has to see it
+    /// (`replay_skipped_bars`). The chart's own bars, or, while a request's expression runs, the
+    /// candles that request has completed. Not part of the rolled-back state, as only confirmed
+    /// bars are in it.
+    pub(crate) series_bars: super::rewind::Log<super::state::LoggedBar>,
+    /// The chart variables as of a skipped bar, for the one replayed evaluation that reads them
+    /// instead of the current bar's.
+    pub(crate) replay_globals: Option<FastMap<String, RuntimeValue>>,
+    /// The market grid of the series a request runs on; None on the chart, whose own is
+    /// `symbol.grid`.
+    pub(crate) request_grid: Option<degenview_market_core::market::bucket::Grid>,
+    /// Whether `series_bars` is kept.
+    keeps_series_bars: bool,
+    /// When each bar of the chart opens, past and (from `load_history`) future, kept with
+    /// `series_bars`: `calc_bars_count` counts buckets in it.
+    pub(crate) bar_opens: Vec<i64>,
+    /// Every candle of the series now running, known before the run reached them: the chart's bars
+    /// as `load_history` was given them, the live one that follows included as it stood then, or,
+    /// while a request's expression runs, the candles of that request. A request with `lookahead_on`
+    /// on a historical bar reads its higher-timeframe bar as it ended from these, and one still
+    /// forming as it stood at the load (TradingView, BTCUSDT 4h with a `"D"` request: every bar of
+    /// today reads the day's price at the moment the script was added, not the last closed bar's). None when the program asks for no lookahead (nothing is copied) or the
+    /// bars did not come through `load_history`.
+    pub(crate) known_bars: Option<Arc<Vec<Kline>>>,
+    /// Whether the program has a `request.security` whose `lookahead` is not literally off, which is
+    /// when `known_bars` is kept.
+    pub(crate) keeps_known_bars: bool,
+    /// The chart's bar length in Pine's seconds (a month is 30 days): what `timeframe.in_seconds()`
+    /// answers and what other timeframes are compared with. It is a length, not an extent: where a
+    /// bar ends is [`Session::bar_end`].
+    pub bar_seconds: f64,
+    /// The chart's own bar length while a `request.*()` call evaluates on another timeframe, which is
+    /// when `bar_seconds` is that timeframe's.
+    pub(crate) chart_bar_seconds: Option<f64>,
+    /// Whether the script runs for an alert, not on a chart (`runtime.calculation.mode`).
+    pub(crate) alert_mode: bool,
+    /// The length of the chart's own bars when it cannot be read off their open times: a
+    /// price-based chart's bars follow price, not time.
+    pub fixed_bar_seconds: Option<f64>,
+    /// The length of the chart's timeframe, as the chart is set to it. Without it the length is
+    /// read off the last two bars' open times, which lies where a bucket is cut short (the last
+    /// one of a day, the first of a session after a gap).
+    pub configured_bar_seconds: Option<f64>,
+    pub(crate) drawing_limits: drawings::DrawingLimits,
+    supplied_mintick: Option<f64>,
+    pub(crate) deadline_at: Option<Instant>,
+    cancellation: Option<Arc<AtomicBool>>,
+    /// Present only in a debugging or profiling session; every hook below tests it and does nothing
+    /// otherwise.
+    hooks: Option<Box<Hooks>>,
+}
+
+/// Each of a function's locals with what the variable of that name held when its call began (None:
+/// no such variable), in `RuntimeFunction::saved_order`.
+pub(crate) type SavedNames = Vec<(String, Option<RuntimeValue>)>;
+
+struct Step {
+    flow: Flow,
+    value: RuntimeValue,
+}
+
+impl Step {
+    fn normal(value: RuntimeValue) -> Self {
+        Self {
+            flow: Flow::Normal,
+            value,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum RunError {
+    /// `execute` refused a bar that opened before, or is, the one most recently committed. Not a
+    /// script failure: the feed repeated or reordered itself.
+    Rejection,
+    Script(Diagnostic),
+}
+
+impl From<Diagnostic> for RunError {
+    fn from(diagnostic: Diagnostic) -> Self {
+        Self::Script(diagnostic)
+    }
+}
+
+impl Session {
+    /// Where `bar` ends, exclusive. A time-based bar ends where its own close says: a month of 31
+    /// days, the bucket a day cuts short (the last of a `59s` day lasts 24 s) and a bar a provider
+    /// stamps at its own offset all differ from `bar_seconds`. A price-based chart's bars have no
+    /// close of their own (their times say nothing of the timeframe), and a bar with no usable close
+    /// is as long as `bar_seconds`, a month, quarter or year the calendar's (`bucket::close_time`).
+    pub(crate) fn bar_end(&self, bar: &Kline) -> i64 {
+        if self.fixed_bar_seconds.is_none() && bar.close_time > bar.open_time {
+            bar.close_time + 1
+        } else {
+            crate::pine::time::bucket::close_time(self.symbol.grid, bar.open_time, self.bar_seconds)
+        }
+    }
+
+    /// The chart's bar length when it is told rather than read off the bars: a price-based
+    /// chart's candle length, else the timeframe the chart is set to.
+    pub(crate) fn known_bar_seconds(&self) -> Option<f64> {
+        self.fixed_bar_seconds.or(self.configured_bar_seconds)
+    }
+
+    pub fn reset(&mut self, inputs: Option<HashMap<String, InputValue>>) {
+        if let Some(inputs) = inputs {
+            self.inputs = inputs;
+        }
+        self.restart_state();
+        self.security_series.clear();
+        self.logs.restart();
+        self.bar_seconds = self.known_bar_seconds().unwrap_or(0.0);
+        self.last_bar_index = -1;
+        self.last_bar_time = None;
+        self.first_bar_time = None;
+        self.known_bars = None;
+        self.bar_opens.clear();
+        self.history_end = None;
+        self.mintick = self.supplied_mintick.unwrap_or(DEFAULT_MINTICK);
+        self.deadline_at = None;
+    }
+
+    /// Back to before the first bar: the script's state, and the bookkeeping that belongs to it.
+    /// Leaves the chart's own facts (bar length, mintick, the logs) as they are.
+    fn restart_state(&mut self) {
+        self.working = self.fresh_state();
+        self.uncommitted = false;
+        self.intrabar.clear();
+        self.intrabar_objects.clear();
+        self.halted = None;
+        self.last_open_time = None;
+        self.last_committed_open_time = None;
+        self.once_per_bar_ledger.clear();
+        self.emitted_alerts.clear();
+        self.footprints.clear();
+        self.series_bars.clear();
+        // A rebuild is a new run: what the provider could not give is asked for again, what it
+        // gave is kept.
+        self.security_series
+            .retain(|_, answer| answer.candles.is_some());
+    }
+
+    /// Installs a cooperative cancellation flag. Long history runs and instruction-heavy bars
+    /// check it without requiring an async runtime.
+    pub fn set_cancellation(&mut self, cancellation: Arc<AtomicBool>) {
+        self.cancellation = Some(cancellation);
+    }
+}
+
+/// What the provider answered for one series, and when. A series it gave is a fact about the run
+/// and is kept; one it did not give (a failed request, a provider out of reach) is only how things
+/// stood at `asked`, so it is asked for again once [`Session::security_retry_after`] has passed, and
+/// at once after a rebuild. Candles of none (`Some` of an empty list) is an answer, not a failure.
+pub struct SeriesAnswer {
+    pub candles: Option<Arc<Vec<Kline>>>,
+    pub asked: Instant,
+}
+
+/// How long a series the provider gave is trusted on a realtime tick before it is asked for again:
+/// the host's own cache answers a second ask inside its 30 s lifetime, so a shorter window would
+/// only repeat what it holds.
+pub(super) const SECURITY_LIVE_REFRESH: Duration = Duration::from_secs(30);
+
+/// How long the provider is left alone after it gave no series: one ask a window bounds what a
+/// failing provider costs a live chart (each ask spends the host's retries).
+pub(super) const SECURITY_RETRY_AFTER: Duration = Duration::from_secs(15);
+
+/// What a tick leaves for the next one on a bar that has not closed (see
+/// `Session::capture_intrabar_objects`).
+enum IntrabarObject {
+    Array(usize, Vec<RuntimeValue>),
+    Map(usize, super::containers::Map),
+    Matrix(usize, super::containers::Matrix),
+    Object(usize, super::containers::Object),
+    Fields {
+        id: usize,
+        type_name: String,
+        fields: Vec<(String, RuntimeValue)>,
+    },
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,53 @@
+# Alerts and webhooks guidance
+
+## Alerts
+
+- `AlertHost` owns in-app price alerts: loads persistence, drains `alert_command`, exposes the
+  evaluated snapshot. The embedded login-item alert agent (`host/alert/runtime.rs`) runs the same
+  host while the app is closed; exactly one process owns evaluation (a file lock).
+- iCloud Sync: only an alert's definition syncs; remote changes arrive as `alert_command`s, never
+  table writes. An alert synced from another Mac is *muted* here (`price_alert_local`,
+  `AlertEngine::set_muted`): defined, not polled or evaluated, so one Mac notifies. Keep runtime
+  fields out of `sync::record::project`'s alert projection.
+- Unseen count comes from `alerts.lastSeenAt`, never an event flag (snapshot replacement rewrites
+  events). `ui::alert::banner` shows over every workspace.
+- `PineSubscriptionHost::failure` exposes runtime-only `ScriptFailure` (compile error or stopped
+  script). The Scripts tab shows it and `degenview_list_pine_alerts` reports `cannot_run`. A build
+  that compiles the script again needs no re-arm. Runtime errors stop the run until a history
+  replay (older bars, input changes, restart or Pause then Re-arm); success clears the error.
+  Finishing or adding current bars never replays history.
+
+- New-alert sheets opened from charts/watchlists belong to the requesting `ChartWorkspace` and send
+  save/webhook actions back as `WorkspaceAction`s; only Alerts-window edits host the sheet there.
+- An open sheet holds `alert_editor::quote_owner` demand and gets the current quote each frame,
+  converted by app FX for non-USD currencies.
+- The Create Script Alert and script alert webhooks sheets (`ui::alert::pine_editor`) follow the
+  price alert sheet's layout: header, armed-item card, row cards, `webhook_picker` for endpoints
+  (`send_section` without message for a script alert, `endpoint_picker` alone), hairline,
+  summary + Cancel/Create footer. Neutral controls only (`kit::sheet_button`, gray badges). "Add in
+  Settings" is an outcome (`OpenWebhookSettings`) the host acts on; the sheet stays open. Pictures:
+  `cargo test --lib gallery_of_the_script_alert -- --ignored` with `DEGENVIEW_GALLERY_DIR` set.
+
+- Script alerts close time-based bars when the next arrives or after the feed's
+  `DataSource::settle_delay_ms` (30 s for streamed exchanges, minutes for late feeds, never
+  for CoinGecko). Updates during that window are ticks, and older-bar corrections still within
+  it keep what the script already saw. Price-based bars close by construction and clock.
+  `request.*` candles and chart-script runs close by the clock, so a requested candle can
+  confirm before the alert's chart bar. Chart scripts recompute without firing alerts.
+
+- A chart id alone names no chart (every tab starts at 1): anything keyed by a chart across tabs
+  takes `model::alert::pine::ChartKey`.
+
+## Webhooks
+
+- Endpoints are global `store::webhook` documents. URLs and headers are plaintext templates with a
+  `{{secret}}` placeholder, never the secret. Settings ▸ Webhooks shows the address in full, as
+  typed. Logs and any text not the user's own configuration go through `webhook_policy::redact`.
+- The single Keychain secret enters only at `{{secret}}`: percent-encoded in URLs, raw in headers,
+  never in hostnames or bodies. Never log or persist resolved URLs or headers.
+- `service::webhook::delivery` is the only transport (currently osascript-backed). Claim the delivery
+  row before sending so each trigger reaches each endpoint once. No retries or redirects.
+- Persisted alert/webhook fields need serde defaults for missing older fields: undecodable alert
+  rows are dropped when the snapshot is rewritten.
+
+Full flow: [architecture](../architecture/alerts-webhooks.md).

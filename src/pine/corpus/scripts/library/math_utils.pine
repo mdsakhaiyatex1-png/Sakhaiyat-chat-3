@@ -1,0 +1,6 @@
+//@version=6
+library("MathUtils")
+export half(float x) =>
+    x / 2
+export double(float x) =>
+    x * 2

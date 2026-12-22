@@ -1,0 +1,243 @@
+# The app and the two crates of market code it is built on (crates/market-core, crates/market).
+# `default-members` is every one of them, so a plain `cargo build` or `cargo test` at the root covers
+# the whole workspace and not only the app package.
+[workspace]
+members = [".", "crates/market-core", "crates/market"]
+default-members = [".", "crates/market-core", "crates/market"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-only"
+
+# The dependencies the crates share, so one line states each version.
+[workspace.dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+# Error enums derive their messages (`#[error("...")]`) instead of hand-written Display and Error
+# impls. Already in the tree through rustls, rmcp and others; derive only, no runtime.
+thiserror = "2.0.21"
+# The market code: the pure types of a market and the venues that supply them (docs/architecture.md).
+# Path dependencies inside this workspace only. The version is the crate's own, which never changes
+# (`publish = false`): without one, `cargo deny` counts a path dependency as a wildcard.
+degenview-market-core = { path = "crates/market-core", version = "0.0.0" }
+degenview-market = { path = "crates/market", version = "0.0.0" }
+
+[package]
+name = "degenview"
+version = "0.6.0-rc.40"
+edition.workspace = true
+rust-version.workspace = true
+description = "A native macOS market dashboard, rewritten in Rust"
+license.workspace = true
+
+[features]
+# `corpus` pulls in the slow community-Pine corpus test (src/pine/corpus_tests.rs). Off by
+# default so `cargo test` stays fast; run the full suite with `cargo test --features corpus`.
+default = []
+corpus = []
+# `alloc-count` installs a counting global allocator in the lib test binary so the Pine benchmarks
+# (src/pine/bench_tests.rs, tools/pine-bench.sh) can report allocations and peak memory.
+alloc-count = []
+# `icloud` compiles the Swift CloudKit bridge (macOS only; see build.rs) and enables iCloud Sync UI.
+# Off by default so developers without the entitlements or a Swift toolchain are unaffected.
+icloud = []
+# `dev-unsealed-mcp` lets a developer's `--release` binary honour DEGENVIEW_NO_KEYCHAIN for the MCP
+# credential seal (src/mcp/transport/seal.rs), so MCP rows can be seeded into a scratch HOME. Debug builds
+# honour it without the feature. Never enable it for a build that is distributed: the variable
+# would then let any process that can write the database launch the app with the seal off.
+dev-unsealed-mcp = []
+# `dev-mock-broker` lets a developer point live trading at the broker crate's mock exchange
+# (`cargo run --example mock_exchange --features testing` in degenview-brokers) through
+# DEGENVIEW_MOCK_BROKER_URL / DEGENVIEW_MOCK_BROKER_WS_URL, to try the whole flow with no account and
+# no money. It also compiles the crate's mock into the app. Loopback addresses only, enforced by the
+# crate. Never enable it for a build that is distributed.
+dev-mock-broker = ["degenview-brokers/testing"]
+
+[dependencies]
+# The patched eframe 0.36.2 in our own crate (a Wayland fix, issue #622): AGENTS.md "Supply chain".
+# The library is still called `eframe`, so `use eframe::...` is unchanged.
+eframe = { package = "degenview-eframe", version = "=0.36.2", features = ["persistence"] }
+# Reads the name and post tables of installed fonts to list the monospaced families (the same
+# version egui already builds).
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+egui_extras = { version = "0.36.2", features = ["all_loaders"] }
+# egui_extras builds `image` without JPEG; CoinGecko serves many coin icons as .jpg. PNG is how
+# chart snapshots are saved and uploaded.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# Oversize sync payloads (a long paper-trading history) are deflated to fit one CloudKit record.
+# Already in the tree through the image crates.
+flate2 = "1"
+# TradingView import: the app's HTTP cache holds brotli and zstd bodies beside gzip.
+brotli-decompressor = "~6.3.1"
+ruzstd = "0.9.1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10.9"
+# The Exness API signs every request with Ed25519 (RustCrypto, audited); the signed payload and
+# its base64url encoding are built here (AGENTS.md "Supply chain").
+ed25519-dalek = { version = "2", features = ["pem"] }
+base64 = "0.22"
+thiserror.workspace = true
+# Interface languages (`i18n`, docs/localization.md): gettext `.po` catalogs (a parser that follows gettext's grammar), the languages the
+# system is set to, CLDR locale fallback, and dates and lists written the way a language writes them. ICU4X
+# formatters use their compiled-in data (every language, about 1.5 MB in a release build); no
+# build script and no data files to ship.
+ferrocat-po = { version = "3.6.0", default-features = false }
+sys-locale = "0.3.2"
+icu_locale = "2.4.0"
+icu_locale_core = "2.4.0"
+icu_calendar = "2.4.0"
+icu_datetime = "2.4.0"
+icu_time = "2.4.0"
+icu_list = "2.4.0"
+# Script names that differ only in how an accent is spelt are one file on APFS (`script_name::key`).
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+hmac = "0.12.1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+# 3.5.1 percent-encodes proxy credentials; `Spec::build` relies on it (3.4.x mangles `@`, `:`, `/`).
+ureq = { version = "3.5.1", features = ["socks-proxy"] }
+rmcp = { version = "3.5.1", features = ["transport-streamable-http-server"] }
+tokio = { version = "1.53.2", features = ["rt", "net", "sync", "macros", "time"] }
+axum = "0.8.9"
+# The MCP server accepts connections itself, to cap header size, header time and open connections.
+hyper = { version = "1.12.0", features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+schemars = "1.2.2"
+getrandom = "0.4.3"
+subtle = "2.6.1"
+http = "1.5.0"
+tokio-util = "0.7.20"
+tower = { version = "0.5.3", features = ["limit"] }
+similar = { version = "3.2.0", default-features = false, features = ["std"] }
+# Windows self-update unpacks the release zip in-process (`update::archive::extract_exe`); macOS uses
+# ditto. Inflate only: no compression, no zopfli.
+zip = { version = "9.2.2", default-features = false, features = ["deflate-flate2"] }
+# Linux self-update unpacks the release tarball in-process (`update::archive::extract_tar_gz_binary`).
+# No xattr support: nothing but the one binary is ever written.
+tar = { version = "0.4.46", default-features = false }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+# Already in the tree through rustls: checks that a certificate really names the address it is kept for.
+rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
+# Broker integrations (live trading): the trading model, the adapters and the runtime that keeps an
+# account in sync, in their own repository (degenview/brokers) and published to crates.io. Pinned to
+# one exact version; no UI, database or async runtime lives in it. DegenView supplies the secret
+# store, the pending-order journal and everything on screen. docs/broker-trading.md.
+degenview-brokers = { version = "=0.4.0", features = ["coinbase"] }
+# The market's own crates: its pure types, and the venues that serve them behind ports the app
+# implements (the network, the clock, the credentials, the cache).
+degenview-market-core.workspace = true
+degenview-market.workspace = true
+# Dividends, splits and company filings, in their own repository (degenview/fundamentals) and
+# published to crates.io. Its own HTTP client is off: requests go through `service::net`, which
+# follows the proxy setting.
+degenview-fundamentals = { version = "=0.1.1", default-features = false }
+
+# Secret storage on Linux (docs/flatpak.md): the Secret Service, or the Secret portal in a Flatpak.
+[target.'cfg(target_os = "linux")'.dependencies]
+oo7 = "0.7"
+# The XDG file chooser portal, which a Flatpak has no other way to reach a file through. No GTK:
+# `rfd` talks to the portal itself and loads libdbus when a dialog opens.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# Asks the X server whether a compositor is running, which decides whether windows round their
+# corners (`ui::window_chrome::rounded_corners`). Already in the tree through winit; the core
+# protocol only.
+x11rb = { version = "0.14", default-features = false }
+
+# `Win32_Media_Audio`: `PlaySoundW` for `service::sound`.
+# Secret storage on Windows: Credential Manager (`service::keychain::windows_credentials`) and DPAPI for the MCP
+# TLS key file (`mcp::transport::tls_protect`). Already in the tree (eframe, mio, tokio); generated bindings,
+# no dependencies of its own.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", default-features = false, features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_Registry", "Win32_System_Time"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+libc = "0.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", features = [
+    "NSAccessibilityProtocols",
+    "NSApplication",
+    "NSButton",
+    "NSControl",
+    "NSEvent",
+    "NSGraphics",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPasteboard",
+    "NSResponder",
+    "NSScreen",
+    "NSSound",
+    "NSView",
+    "NSWindow",
+] }
+objc2-foundation = { version = "0.3.2", features = [
+    "NSArray",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSError",
+    "NSNotification",
+    "NSObject",
+    "NSRunLoop",
+    "NSString",
+] }
+objc2-service-management = { version = "0.3.2", features = ["SMAppService"] }
+objc2-user-notifications = { version = "0.3.2", features = [
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationResponse",
+    "UNNotificationSettings",
+    "UNNotificationSound",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6.1", features = ["game-activity"] }
+eframe = { package = "degenview-eframe", version = "=0.36.2", features = ["android-game-activity", "persistence"] }
+jni = "0.22.4"
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+# The only doc blocks are `text`/`json` illustrations, so the rustdoc pass of `cargo test` ran nothing.
+doctest = false
+
+[profile.dev]
+# Line tables keep file:line in backtraces; full DWARF for every dependency was a third of a fresh target/.
+debug = "line-tables-only"
+# Do not leave per-object debug files (.o) behind for every rebuild.
+split-debuginfo = "off"
+
+[profile.dev.package."*"]
+debug = false
+# Dependencies are compiled once and cached, so optimising them is nearly free, and the unit tests
+# spend most of their time inside egui/epaint layout and the image codecs. At opt-level 0 a single
+# "draws at every size" test took 30-70 s.
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[dev-dependencies]
+# The fake ports and venues the app's own tests build the market from (`degenview-market`'s
+# `test-support` feature); no release build has them.
+degenview-market = { workspace = true, features = ["test-support"] }
+# `i18n` tests: read the `tr!` calls out of the source (both already in the tree) and check the
+# gettext plural formulas of the catalogs against CLDR (`icu_plurals`). The layout tests read the
+# source as Rust with the same two (`visit`).
+syn = { version = "3", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+icu_plurals = "2.4.0"
+# The crate's loopback mock exchange, for tests of the live-trading host.
+degenview-brokers = { version = "=0.4.0", features = ["testing"] }
+degenview-fundamentals = { version = "=0.1.1", default-features = false, features = ["testing"] }

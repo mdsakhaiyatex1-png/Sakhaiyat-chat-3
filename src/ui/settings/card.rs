@@ -1,0 +1,384 @@
+//! The building blocks of Swift's settings pages: a titled section, a `SettingsCardRow` (icon
+//! badge, title and hint on the left, the control anchored right) and the macOS switch.
+
+use crate::service::llm::report::ErrorReport;
+use crate::ui::icons::Icon;
+use crate::ui::theme;
+use eframe::egui::{self, Align, CursorIcon, Layout, Sense, Ui, Vec2, vec2};
+use std::borrow::Cow;
+use std::sync::Arc;
+
+/// Width kept for a card's control when its text wraps.
+const CONTROL_RESERVE: f32 = 130.0;
+/// The least room the words of a card may be left beside its control: below it the control moves
+/// under them.
+const MIN_TEXT_ROOM: f32 = 120.0;
+/// The height of the row a stacked card's control sits in.
+const STACKED_CONTROL_HEIGHT: f32 = 28.0;
+
+/// A section heading: `.title3` semibold with an optional `.subheadline` secondary line.
+pub fn section_title(ui: &mut Ui, title: &str, subtitle: Option<&str>) {
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.label(crate::ui::kit::text(
+        title,
+        15.0,
+        crate::ui::kit::SEMIBOLD,
+        theme::text_primary(),
+    ));
+    if let Some(subtitle) = subtitle {
+        ui.label(crate::ui::kit::text(
+            subtitle,
+            11.5,
+            crate::ui::kit::REGULAR,
+            theme::text_secondary(),
+        ));
+    }
+    ui.add_space(8.0);
+}
+
+/// One setting as a card: the control sits on the right at its natural size. Returns what
+/// `control` returns.
+pub fn card<R>(
+    ui: &mut Ui,
+    icon: Icon,
+    title: &str,
+    hint: Option<&str>,
+    control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    card_reserving(ui, icon, title, hint, CONTROL_RESERVE, control)
+}
+
+/// [`card`] for a control wider than the usual one: `reserve` points are kept for it, and the
+/// hint wraps within what is left.
+pub fn card_reserving<R>(
+    ui: &mut Ui,
+    icon: Icon,
+    title: &str,
+    hint: Option<&str>,
+    reserve: f32,
+    control: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let width = ui.available_width();
+    let mut result = None;
+    // Begun by hand: whether the pointer is over the card is only known once it is laid out, and
+    // that decides its fill and hairline.
+    let mut prepared = crate::ui::kit::card_frame(false).begin(ui);
+    let inner = &mut prepared.content_ui;
+    let inner_width = width - 28.0 - 2.0;
+    inner.set_width(inner_width);
+    // The text and the control side by side, unless that leaves the text too little room: then the
+    // control goes under it, so a wide control never runs over the words beside it.
+    let text_room = inner_width - 30.0 - 14.0 * 2.0 - reserve;
+    let stacked = text_room < MIN_TEXT_ROOM;
+    // Run in one of two places, whichever the card is laid out in.
+    let mut control = Some(control);
+    // At least the badge's height, so a card with no hint centres its title on it.
+    let row = vec2(inner_width, 30.0);
+    inner.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        let (badge, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+        crate::ui::kit::paint_card_badge(ui, badge, icon);
+        ui.vertical(|ui| {
+            // The hint wraps within what the control leaves: a card's width never grows.
+            ui.set_max_width(if stacked {
+                inner_width - 30.0 - 14.0
+            } else {
+                text_room
+            });
+            ui.spacing_mut().item_spacing.y = 3.0;
+            if hint.is_none() {
+                // A lone title centres on the badge beside it.
+                ui.add_space(7.0);
+            }
+            ui.label(crate::ui::kit::text(
+                title,
+                12.0,
+                crate::ui::kit::SEMIBOLD,
+                theme::text_primary(),
+            ));
+            if let Some(hint) = hint {
+                ui.add(
+                    egui::Label::new(crate::ui::kit::text(
+                        hint,
+                        10.5,
+                        crate::ui::kit::REGULAR,
+                        theme::text_secondary(),
+                    ))
+                    .wrap(),
+                );
+            }
+        });
+        if !stacked {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                result = control.take().map(|control| control(ui));
+            });
+        }
+    });
+    if stacked {
+        inner.add_space(10.0);
+        // A fixed row: a bare right-to-left layout claims all the height that is left.
+        inner.allocate_ui_with_layout(
+            vec2(inner_width, STACKED_CONTROL_HEIGHT),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                result = control.take().map(|control| control(ui));
+            },
+        );
+    }
+    let hovered = ui.rect_contains_pointer(prepared.content_ui.min_rect().expand(12.0));
+    prepared.frame = crate::ui::kit::card_frame(hovered);
+    prepared.end(ui);
+    result.expect("the control ran")
+}
+
+/// A macOS-style switch: a 36×20 capsule with a sliding knob. Returns whether it was toggled.
+pub fn switch(ui: &mut Ui, on: &mut bool) -> bool {
+    switch_enabled(ui, on, true)
+}
+
+pub fn switch_enabled(ui: &mut Ui, on: &mut bool, enabled: bool) -> bool {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(36.0, 20.0), sense);
+    let t = ui.ctx().animate_bool_with_time(response.id, *on, 0.12);
+    crate::ui::kit::paint_switch(ui.painter(), rect, t, !enabled);
+    let clicked = enabled && response.on_hover_cursor(CursorIcon::PointingHand).clicked();
+    if clicked {
+        *on = !*on;
+    }
+    clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_runs_its_control_and_the_switch_toggles() {
+        let ctx = egui::Context::default();
+        let mut on = false;
+        let mut ran = false;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            section_title(ui, "Indicators", Some("Add context."));
+            card(
+                ui,
+                Icon::Hash,
+                "Volume",
+                Some("Turnover per candle."),
+                |ui| {
+                    ran = true;
+                    switch(ui, &mut on);
+                },
+            );
+        });
+        output.textures_delta.clear();
+        assert!(ran && !on, "drawn, and not toggled without a click");
+    }
+
+    /// Runs one card of `card_width` points whose control is `control_width` wide and reserves
+    /// `reserve`, and says where the control and the whole card ended up.
+    fn laid_out(card_width: f32, control_width: f32, reserve: f32) -> (egui::Rect, egui::Rect) {
+        let ctx = egui::Context::default();
+        crate::ui::theme::install_offscreen(&ctx);
+        let mut control = egui::Rect::NOTHING;
+        let mut whole = egui::Rect::NOTHING;
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(card_width, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    card_reserving(
+                        ui,
+                        Icon::Hash,
+                        "Font",
+                        Some("Built in: JetBrains Mono. Or any monospaced font installed on this Mac."),
+                        reserve,
+                        |ui| {
+                            control = ui.allocate_exact_size(vec2(control_width, 24.0), Sense::hover()).0;
+                        },
+                    );
+                    whole = ui.min_rect();
+                },
+            );
+            output.textures_delta.clear();
+        }
+        (control, whole)
+    }
+
+    #[test]
+    fn a_control_beside_the_words_leaves_them_their_room() {
+        let (control, whole) = laid_out(600.0, 190.0, 224.0);
+        assert!(control.right() <= whole.right(), "{control:?} {whole:?}");
+        // The words are to the left of it: the badge is 30 points and the words start after it.
+        assert!(control.left() > 30.0 + 14.0 + 120.0, "{control:?}");
+        assert!(whole.height() < 90.0, "one row: {whole:?}");
+    }
+
+    #[test]
+    fn a_control_too_wide_to_sit_beside_the_words_goes_under_them() {
+        // Room for the badge and 120 points of words, but not a 220-point control as well.
+        let (control, whole) = laid_out(300.0, 190.0, 224.0);
+        assert!(
+            control.right() <= whole.right(),
+            "inside the card: {control:?} {whole:?}"
+        );
+        assert!(control.left() >= 0.0);
+        assert!(
+            control.top() > 50.0,
+            "under the words, not over them: {control:?}"
+        );
+        // ...and the card is no taller than its two rows, instead of claiming the screen.
+        assert!(whole.height() < 150.0, "{whole:?}");
+        // The narrowest Settings page (a 520-point window less its 200-point sidebar).
+        let (control, whole) = laid_out(272.0, 130.0, 164.0);
+        assert!(
+            control.right() <= whole.right() && whole.height() < 150.0,
+            "{control:?} {whole:?}"
+        );
+    }
+
+    /// A language chosen after a key was saved reaches the line that said so; words written at the
+    /// event stay as they were.
+    #[test]
+    fn a_saved_line_is_written_in_the_language_of_the_moment_it_is_drawn() {
+        use crate::i18n::{Locale, with_locale};
+        let saved = StatusMessage::saved_securely();
+        let said = StatusMessage::ok("Keys removed.");
+        let english = saved.text().into_owned();
+        assert_eq!(english, crate::platform::saved_securely());
+
+        with_locale(Locale::PSEUDO, || {
+            assert_ne!(saved.text(), english, "kept the language it was saved in");
+            assert!(saved.text().starts_with('['), "not put through tr!");
+            assert_eq!(said.text(), "Keys removed.");
+        });
+        assert_eq!(saved.text(), english);
+        assert!(!saved.is_error);
+    }
+
+    #[test]
+    fn statuses_are_equal_when_they_read_the_same() {
+        assert_eq!(
+            StatusMessage::saved_securely(),
+            StatusMessage::ok(crate::platform::saved_securely())
+        );
+        assert_ne!(StatusMessage::ok("a"), StatusMessage::error("a"));
+        assert_ne!(StatusMessage::ok("a"), StatusMessage::ok("b"));
+    }
+}
+
+/// What a status line says. Words a person's action produced are written once (`Said`). A line that
+/// always says the same thing in the language in use is kept as how to write it (`Written`) and
+/// written when it is drawn, so a language chosen after the save reaches it: a `String` made at the
+/// save would keep the language of that moment.
+#[derive(Clone)]
+pub enum Words {
+    Said(String),
+    Written(Arc<dyn Fn() -> String + Send + Sync>),
+}
+
+impl Words {
+    /// The words as they read now.
+    fn now(&self) -> Cow<'_, str> {
+        match self {
+            Self::Said(text) => Cow::Borrowed(text),
+            Self::Written(write) => Cow::Owned(write()),
+        }
+    }
+}
+
+impl From<String> for Words {
+    fn from(text: String) -> Self {
+        Self::Said(text)
+    }
+}
+
+impl From<&str> for Words {
+    fn from(text: &str) -> Self {
+        Self::Said(text.to_owned())
+    }
+}
+
+/// Two are equal when they read the same now, however they were made.
+impl PartialEq for Words {
+    fn eq(&self, other: &Self) -> bool {
+        self.now() == other.now()
+    }
+}
+
+impl std::fmt::Debug for Words {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.now())
+    }
+}
+
+/// A status line's words and whether they report a failure.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusMessage {
+    /// What the status says; for a provider's failure, its headline.
+    words: Words,
+    pub is_error: bool,
+    /// A provider's failure with more to say than its headline (detail, request id).
+    pub report: Option<ErrorReport>,
+}
+
+impl StatusMessage {
+    pub(crate) fn ok(text: impl Into<Words>) -> Self {
+        Self {
+            words: text.into(),
+            is_error: false,
+            report: None,
+        }
+    }
+
+    pub(crate) fn error(text: impl Into<Words>) -> Self {
+        Self {
+            words: text.into(),
+            is_error: true,
+            report: None,
+        }
+    }
+
+    /// "Saved securely in Keychain." in the words of the language in use when it is drawn.
+    pub(crate) fn saved_securely() -> Self {
+        Self::ok(Words::Written(Arc::new(|| {
+            crate::platform::saved_securely().to_owned()
+        })))
+    }
+
+    /// "Saved", in the language in use when it is drawn.
+    pub(crate) fn saved() -> Self {
+        Self::ok(Words::Written(Arc::new(|| {
+            crate::i18n::tr!("Saved").to_owned()
+        })))
+    }
+
+    /// "Removed", in the language in use when it is drawn.
+    pub(crate) fn removed() -> Self {
+        Self::ok(Words::Written(Arc::new(|| {
+            crate::i18n::tr!("Removed").to_owned()
+        })))
+    }
+
+    /// A provider's failure: the headline is the text, the rest is kept for a card.
+    pub(crate) fn failure(report: ErrorReport) -> Self {
+        Self {
+            words: report.headline.clone().into(),
+            is_error: true,
+            report: report.has_more().then_some(report),
+        }
+    }
+
+    /// What the status says now.
+    pub fn text(&self) -> Cow<'_, str> {
+        self.words.now()
+    }
+}

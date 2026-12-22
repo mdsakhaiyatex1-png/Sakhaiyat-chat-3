@@ -1,0 +1,855 @@
+# Pine and Pine Studio guidance
+
+## Runtime
+
+- Pine engine stays under `src/pine/`; it and Pine domain types in `model/` are pure (no egui
+  types). Alerts and subscriptions compile the same modules.
+- Unsupported behavior is never silent: stand-ins emit `ignored_features` warnings
+  (`PINE7001`–`PINE7006`) and live in `misc_builtins`; object results or feeds without one stay
+  `PINE9003` errors.
+- Arrays, maps, matrices and objects live in `RuntimeState` by handle and are freed by
+  `runtime::reclaim` (mark and sweep) once nothing reaches them. A chart state is looked at after
+  each confirmed bar, a request's state after each candle it commits, never during a bar (handles
+  are on the interpreter's stack then). Handle numbers repeat only after a rewind, which takes back
+  everything that could name the old ones; `RuntimeState::sweep` is rewound with `next_reference`.
+  - A checkpointed state (`runtime::rewind`) is never weighed or swept: its checkpoint holds values
+    aside that name collections the state no longer reaches, and the evaluation is thrown away,
+    garbage and all. A nested request does commit on such a state. Whatever releases a checkpoint
+    and keeps the state must call `collect` after the release; it looks at the requests' states
+    too, whose own commits were skipped while they were marked.
+  - A sweep is due (`Schedule`, part of the state) when the collections made since the last one,
+    weighed as they are at the end of the bar that made them, add up to what that sweep walked (at
+    least 32k elements), or after `max(128, walked / 128)` bars, since dropping a reference makes
+    nothing. A loaded history is swept whole, requests' states included. Keep both bounds tied to
+    what a sweep walks: a fixed interval makes long histories quadratic.
+  - A session-level cache must not hold a handle (`library_constants` skips any value that holds
+    one).
+  - Roots: variables (`var`/`varip` stashes among them), `expression_values`, histories, what
+    `ta.valuewhen` kept. A request's results hold nothing of the state (`SiteValue` has a heap of
+    its own). `sweep` names every `RuntimeState` field, so a new one does not compile until it is
+    traced or marked as holding no handle. A handle kept anywhere else (a `Session` field that
+    outlives a bar, a `SecuritySite` field, a new vector in `ta::State`) must be added there.
+  - A history is a root as far back as the program can read it, read off the syntax
+    (`reclaim::history_reads`): `a[3]` keeps three bars, a computed offset keeps all. Each
+    `expression[n]` has its own depth. Older
+    entries keep their now dangling handle, so a new reader of a history by name has to be counted
+    there. The replay of a skipped request bar (`variables_as_of`) does not count: a request
+    looks handles up in its own state, never in the chart's.
+  - Only series that have held a handle are walked: a new place that appends to a history calls
+    `Reclaimer::note`.
+  - A debugging session frees nothing (`keep_everything`). Garbage made inside one bar (a loop
+    allocating a million arrays) lives until the bar ends.
+  - Check changes with the differential tests in `reclaim/tests.rs` (`collect_every_time`).
+- `log.*()` goes to `Session.logs`, never `RuntimeState` (rollback would discard it). Opt-in
+  (`ExecutionController::with_logs`); readers apply `LogBatch`es in order via `LogHistory`. Limits in
+  `pine::logs`; read [Pine Logs](../pine-logs.md) before changing them.
+- `ta.tr`, `ta.atr`, `ta.kc`, `ta.kcw`, `ta.dmi` and `ta.supertrend` are checked against TradingView's
+  own logs; what still differs and how to measure more is in
+  [`ta.*` against TradingView](../pine-ta-parity.md). Read it before changing them.
+- Debugger (`pine/debug/`, [Pine debugger](../pine-debugger.md)) is opt-in: `Session::debug` is
+  `None` unless `attach_debugger` ran; hooks (statement loop, `invoke`, `execute_bar`,
+  `request.security` evaluator) test it and call `#[cold] #[inline(never)]` helpers. Never hook
+  `eval`, `budget` or any per-expression path, or add debugger-less work to the statement loop.
+  Check `runtime/session/` changes with `tools/pine-bench.sh <base-rev>` (interleaved A/B;
+  checksums prove both builds ran the same program). Watches/conditions must parse with
+  `pine::debug::parse_expression`; its allow-list takes only calls that neither write state nor
+  allocate a handle, tested against a clean run.
+- Profiler (`pine/profile/`, [Pine profiler](../pine-profiler.md)) shares the gate: `Session::hooks`
+  is `None` unless `attach_debugger` or `attach_profiler` ran (one or the other); statement loop,
+  `invoke` and `execute` test it and call `#[cold] #[inline(never)]` helpers.
+  - Keep the statement loop's shape (block-level test plus second loop measured 1–2% slower in
+    layout alone).
+  - Every `hook_before` needs `hook_after`/`hook_failed`; every `hook_enter_function` needs
+    `hook_leave_function`.
+  - Region = statement or user function, keyed by its parser anchor offset; library code
+    (`context.scope`) is never timed.
+  - Keep `Σ line time + not attributed = total` exact (tests assert it on a stepping clock).
+  - `ProfileKey` (text plus `PreviewState::run_identity`) must cover all a script sees in the preview
+    run; a new chart-run input (`host::pine::chart::ChartRuns::update`, `ChartFrame`) goes into the identity and
+    `DebugFeed`.
+  - Bench: `tools/pine-bench.sh <base-rev> <head-rev>` (head must be a commit; `profiled_*`
+    workloads = recorder cost).
+- `request.footprint()` handles are stateless (footprint = bar index; `volume_row` = bar index +
+  row); data in `Session::footprints`, outside `RuntimeState`, so rollback leaves it alone. Read
+  [Pine volume footprints](../pine-footprint.md) before changing the algorithm: mostly inferred.
+- `ta.*` and a missing (`na`) source bar, as measured on TradingView (Binance bars, probes P03/P09, and the 120-bar comparison in [`ta.*` against TradingView](../pine-ta-parity.md#a-missing-source-bar)):
+  `ta.ema`, `ta.rma`, `ta.macd` and the legs of `ta.kc`, `ta.tsi` and `ta.rsi` are `extra::Derived`
+  averages: a `na` bar gives `na`, leaves the state alone and the average starts as the mean of the
+  first `length` values that exist. `ta.rsi` is `na` while `ta.change(src)` is (the `na` bar and the one
+  after). `ta.stdev`, `ta.variance`, `ta.median`, `ta.range`, `math.sum` and the stdev of `ta.bb` /
+  `ta.bbw` skip the `na` bar and keep their value there (`last_valid`). `ta.wma` is `na` on the bar and
+  later windows hold the last value before it in its slot. `ta.dev` stays strict (TradingView is,
+  against its own manual). **Measured on TradingView, still
+  strict here** (`na` for `length` bars after a gap, where TradingView carries on): `ta.cmo`,
+  `ta.correlation`, `ta.hma`, `ta.mode`, `ta.vwma`, `ta.mfi`, `ta.percentrank`, `ta.highest`,
+  `ta.lowest`, `ta.highestbars`, `ta.lowestbars`, `ta.rising`, `ta.falling`, `ta.cum`: what each does is
+  in [`ta.*` against TradingView](../pine-ta-parity.md#a-missing-source-bar). Every other `ta.*`
+  function is unmeasured here. A per-bar growing field of
+  `ta::State` is a `rewind::Log`, never a `Vec` (a checkpoint would copy it).
+- `ta.*` edge rules measured on TradingView (probes P09-P11): `ta.cmo` is `na` on a window where
+  nothing moved (0/0); `ta.cci` repeats its previous value when the window is flat; `ta.mfi` is 100
+  whenever the down flow is 0 (up flow or not) and, because a missing change counts the source on both
+  sides as the reference code reads it, has its first value on bar `length - 1`; `ta.stoch` repeats the
+  previous raw %K when the source sits exactly on a window with no range (a source 5e-11 off it is `na`) and is
+  `na` when the range is 0 and the source is elsewhere; `ta.percentile_linear_interpolation` and
+  `array.percentile_linear_interpolation` interpolate at the 0-based position `p * n - 0.5` held
+  in `[0, n - 1]` (nearest rank is `ceil(p * n)` and already matched). `ta.wvad` on a bar without a range
+  is `na`: **not measured** on TradingView.
+- A chart run's output is of one series (`host::pine::chart::Series`: `SymbolInfo` with the market
+  and chart type, the timeframe, a price-based type's `Construction` and bar length). A restart for a
+  new source, inputs or colours keeps the last valid output up; over another series only what the
+  script declares is kept (`Declared`: where it draws and what can be restyled), never what it
+  computed, which is of other bars (bar-index right-aligned, so old plots, candles and drawings would
+  land on the new ones). Until the new run answers there is no output: the chart draws
+  `VisualOutput::placement`, and `status`/`output` say `None`, never an empty result. Whoever reads
+  a run that no frame may have brought up to date says what it has to be of: `last_outputs` takes the
+  series (snapshots), `status_of` the instance and the series (MCP). Anything new the chart passes a
+  run that changes what its bars are goes into `Series`, not into a second check. Whoever hands a
+  card its candles keeps its timeframe theirs, drawn or not (`Chart::note_arrival`, the Studio
+  preview, which drops a fetch in flight when its market or timeframe changes).
+- An output numbers bars from the first one its run saw, and a stopped script's ends early. The
+  host keeps each result with the bars it was computed over (`Computed`) and hands the chart a copy
+  laid on the chart's bars, matched bar by bar by open time (`BarMap`, `VisualOutput::on_bars`),
+  so what draws it takes output bar `i` for chart bar `i`. That covers a stopped run, a kept last
+  valid output after older history was paged in or a gap was filled, and the frames before a new
+  bar's run answers. `status`/`output` stay on the run's own bar numbers (the report, MCP).
+- A stopped script's state ends on a whole bar: `halt` restores the state before the failing one,
+  and where a history replay kept none, `settle_failed_replay` runs the earlier bars again, off the
+  evaluation deadline (cut short, it would leave another half-run bar).
+- Execution-model gaps: [the audit](../reviews/pine-execution-model-audit.md); read it before relying
+  on rollback exceptions. Still open: broker orders do not survive a rolled-back tick; runtime errors
+  do not halt the script.
+- Locals share the flat variable table, so none may share a name with something else alive at once.
+  `syntax::rename` makes that true when the session is built (first, before `hoist::lazy_history` and
+  `call_binding::bind`, so those judge variables and not written names; for the script
+  and each imported library): a local or parameter whose name is also a global, a builtin variable
+  (`low`), a parameter or another local becomes `name#<site>` (`name#L<n>_<site>` in the nth library,
+  where every local is renamed), and every read `scopes::resolve` bound to it follows (the head of a
+  dotted name too; a call that reads no variable keeps its name). A name nothing else uses stays as written; a
+  global always does. `Parameter::name` is the label named arguments use, `Parameter::slot` the
+  variable. Nothing saves or restores values around blocks, loops or calls to hide a global, and a
+  function reads the global whatever its caller declared. A call still parks its locals' previous
+  values (`invoke_with`'s `saved`, `restore_saved`) so none outlives it. A loop counter or block local
+  that nothing shares stays in the table, so `i[1]` reads the previous bar's last count. `var`/`varip`
+  locals are set at entry (stash value, else unset so the declaration initialises them). A call
+  stashes only the ones that are set: "declared" is "present in the table", so a `var` in a block
+  that has not run must leave no entry (not an `na`). TradingView initialises it on the block's
+  first run (measured 2026-11-28).
+  - **`for [x, y] in` and outer names** (TradingView, measured 2026-11-28; it looks like a
+    compiler slip there, copied because scripts are written against what runs). Where the nearest
+    `=` declaration or loop variable of a name (parameters not counted: a global wins over a
+    parameter of its name) is an `=` declaration, the body reads that variable;
+    `scopes::resolve` binds it so and lists the loop's slot as `unread`, which the rename turns
+    into `_`. The single form and the counting loop always read their own variable. A `for ... in`
+    name cannot be assigned (`PINE3075`, CE10174). The type checker gives a shadowing pair name the
+    outer variable's type, which is what runs. Not copied: TradingView refuses a use that does not
+    type-check for both the loop's type and the variable's (we check the variable's), and `name[1]`
+    on a `for ... in` name (CE10070).
+  - **A call that reads no variable keeps its written name; a variable is held under its slot.**
+    `call_binding::is_declared_call` says which, mirroring the chain's order: a builtin
+    (`is_builtin_call`: `route_of`, plus the by-value names in `is_by_value`: `request.*`, `log.*`,
+    `ticker.*`, `str.split`, …), `Type.new` of a declared type, and a function or constructor of an
+    imported library (`lib.f`, `lib.Type.new`). So `log.info(...)` and `lib.f()` work in a function
+    that has a local `log` or `lib`, and the post-rename passes
+    (`security_slice`, `replays_chart_bars`, `looks_ahead`) still see `request.security`. A call on a
+    variable (`levels.push(x)`) is renamed with its receiver. `resolve_identifier` finds variables and
+    fields by the held name and every builtin table (`market`, `flags`, `builtins::color`/`constant`,
+    libraries, named constants, enums, `ta.*` variables, `line.all`) by `rename::display_text`, so
+    `color.red` is the constant where `color` is a local without that field. The debugger applies the
+    builtin part of that rule to a watch, condition or logpoint (`DebugExpression::in_scope`); it
+    refuses constructors and the script's functions. A new builtin family
+    must be a `Route` or listed in `is_by_value`; `every_registered_function_is_a_builtin_call` fails
+    otherwise.
+  - Anything that shows a name uses `rename::display_name` (`level#42` → `level`). The debugger builds
+    its `SourceMap` from a renamed copy (`ScopeEntry::name` is the interpreter's name, `display()` the
+    script's) and `DebugExpression::in_scope` rewrites a watch's names through the scope at the frame,
+    so `u` in a block that hides a global `u` is the block's.
+  - New code that reads or writes a variable by name does so after the rename; a pass that runs before
+    it (the compiler, the type checker) sees the names as written.
+- `varip` (`Session::intrabar`): globals kept by name, user-function locals by call-site stash key
+  (`invoke_with`'s `stash_key`, via `intrabar_key`). After an unconfirmed tick
+  `capture_intrabar_objects` keeps what each `varip` variable and `varip` UDT field points at plus
+  every reachable array, map, matrix and object (they live in the rolled-back `RuntimeState`;
+  imported types' `varip` fields indexed too); the bar's next tick gets them back. `intrabar`
+  cleared at a new bar and at the close. Keep these out of `RuntimeState`: it is rolled back, and
+  one extra set there once measured 11% slower with four sessions (`simultaneous_x4`).
+- Builtin variables read with `[]` (`hlcc4[1]`, `ta.tr[1]`) are recorded by `read_history_builtins`
+  at each confirmed bar's end; names found once by `history_builtin_names`. Inside
+  `request.security` the same call runs in the request's frame, before its candle is committed
+  (`evaluate_higher_timeframe`), so `ta.tr[1]` reads the requested series' previous bar.
+- `strategy.*` state reaching the `expression` of `request.security`, `request.security_lower_tf` or
+  `request.seed` is a compile error (`PINE3074`, TradingView's CE10059), `check/request_rules.rs`.
+  A request's own broker is empty, so nothing it could read there is meaningful. It is a
+  flow-insensitive data-flow pass over the whole script: variables, assignments (also after the
+  request), conditions around them, objects, collections, functions and parameters carry the state.
+  Measured on TradingView (2026-11-26), including quirks that are copied on purpose: only the first
+  condition of an `if` chain or `switch` is followed (not `else if`, not later arms); the value of
+  `x = if …` ignores lines it does not use, a function body counts every line. Symbol, timeframe
+  and `strategy.long`/`strategy.short` are fine. Do not "fix" a quirk without compiling the case on
+  TradingView first; a stricter rule breaks working scripts. When probing, compile every case with a
+  fresh message timestamp: an earlier rule here was measured from stale ones and was wrong.
+- Comparisons (`runtime/operators.rs`, one `apply` for the interpreter, switch arms and constant
+  folding): floats are equal when they are at most 1e-10 apart (`floats_equal`, absolute, whatever
+  the magnitude) and every operator goes through it: `<` and `>` are false for equal floats, `<=` and
+  `>=` true, `==` and `!=` are false when either is not finite while `inf > 1` and `-inf < inf`
+  hold; `<=` and `>=` mean strictly ordered or equal, so `inf <= inf` is false. Two ints compare exactly. TradingView-measured (probes P10, P11, P13-P16), which is not the
+  manual's "round to nine fractional digits" (`1 + 4e-10` and `1` differ, `1e-10 == 2e-10` holds).
+- Division by zero, infinities and NaN (`RuntimeValue`, `runtime/operators.rs`; one rule, measured on
+  TradingView, probes P09 S5, P10 A, P11 S3). `x / 0` is an IEEE infinity (`0 / 0`, `inf - inf`,
+  `0 * inf` are NaN, stored as `Na`: `RuntimeValue::ieee` maps NaN to `Na`). `RuntimeValue::number()`
+  returns None for a float that is not finite, so every builtin, plot, drawing, order, loop bound and
+  `ta.*` input sees it as na; `RuntimeValue::is_na()` (`na()`, `nz()`) agrees. Only the arithmetic and
+  ordering operators, unary minus, `math.max`/`math.min` and the `float()` cast read
+  `RuntimeValue::raw_number()`, the IEEE value: `1 / (close / 0)` is 0, `close / 0 > 1e300` is true,
+  `math.max(close / 0, 5)` stays +inf, `100 - 100 / (1 + up / down)` with `down` = 0 is 100. `==` and `!=`
+  keep their non-finite rule in `float_relation`. Never read a plot, drawing or order quantity with
+  `raw_number`: the renderer does not check for infinities.
+  - Probe `V7_infinity_corners.pine` (TradingView BTCUSDT 4h, 2026-11-21): every `math.*` function
+    reads the IEEE value and keeps an infinity (`abs`, `sqrt`, `exp`, `floor`, `ceil`, `log`,
+    `pow(inf, 2)`, `pow(2, inf)`, `avg(inf, 1)` are +inf, `sign` is 1 / -1, `exp(-inf)` is 0,
+    `pow(inf, 0)` is 1); NaN results (`sin(inf)`, `avg(inf, -inf)`, `sqrt(-1)`) are na; `math.round` of an
+    infinity is na (`math.round_to_mintick` too). `math.min(inf, 5)` is 5. `>=` and `<=` between two
+    infinities of one sign are false (`x > y || floats_equal`), `-inf < inf` is true. `x % 3` and
+    `5 % 0` are NaN, `5 % inf` is 5. A divisor that folds to zero from literals (`1 / 0`,
+    `close / (1 - 1)`, `x /= 0`) is the compile error CE10224 "Division by zero"
+    (`check/constant_division.rs`, probes V7 U1 and P18); `%`, `%=`, a function parameter, an input
+    and a series are fine. TradingView also refuses a zero it follows through variables and calls
+    (`z = 0` or `z := 0` then `close / z`, `math.abs(0)`); that is not checked here.
+  - Still unmeasured, chosen conservatively: `ta.*` inputs, `int()`, `fixnan` see an infinity as na and
+    `float()` keeps it; a `for` bound that is not finite runs no iteration; an `input.*` default that
+    folds to an infinity is `PINE3010`.
+- Breakpoints and watches: local `scriptDebug.state` setting (never synced; in `sync::record::policy`'s local
+  keys).
+- `once` finished flag: `RuntimeState::once_finished` (by site key), deliberately in working state:
+  a rolled-back unconfirmed realtime tick keeps the structure active until the block runs on a
+  closing tick (as TradingView documents). Condition evaluated every bar (like `if`) so `ta.*` keeps
+  history.
+- Map `for [key, value] in m` uses the map's insertion order and reads each value when its
+  iteration starts. Replacing a value does not change the order; adding or removing a key during
+  direct iteration raises `PINE4039`, including changes through aliases. This follows the documented
+  TradingView restriction on changing a map's size; the exact error timing and visibility of
+  replacement values have not been verified on TradingView. A `map<float, V>` exposes numeric keys
+  as floats, including whole-number keys that share the internal lookup key with an integer.
+- A map made with `map.new<K, V>()` keeps its declared types and refuses a write of any other
+  (`PINE4040` at run time; `PINE3073` when the checker knows the types): `put` and `put_all` widen an
+  int to a float and take `na` as a value, nothing else. A slot declared as a script type or enum is
+  only checked to be an object handle or an enum member; which type it is, is the checker's. A refused
+  `put_all` stores nothing. `map.new<K, V>(...)` takes no arguments (`PINE3072`).
+  Checked on TradingView (2026-11-25): `put`/`put_all` with a wrong key or value type, and
+  `map.new<K, V>(1)`, are compile errors; a `map<string, int>` goes into `put_all` of a
+  `map<string, float>` and into a `map<float, float>` parameter, but a `map<float, float>` does not
+  go into a `map<int, float>`, and a `map<int, float>` cannot be assigned to a `map<float, float>`
+  variable (`Ty::assignable`: a call may widen, an assignment may not).
+- `matrix.*`: `matrix_builtins` (names in `MEMBERS`, offered directly by the editor).
+  - Element arithmetic (`sum`, `diff`, `mult`) via `operators::apply` (ints stay ints, `na`
+    propagates); float numerics (`pow`, `kron`, linear algebra) convert to
+    `pine::builtins::matrix::linalg::Dense` (NaN = `na`) and back.
+  - Bad shape/operand `PINE4037`; index/range outside `PINE4010`.
+  - `Bound` holds six arguments (`matrix.fill`); more needs `BOUND_CAPACITY` raised and
+    `tools/pine-bench.sh` run.
+  - `det`, `inv`, `pinv`, `rank`, `eigenvalues`, `eigenvectors` in `linalg::Dense`: LU for
+    `det`/`inv`, one-sided Jacobi SVD for `rank`/`pinv`, EISPACK `tred2`/`tql2` for eigen. `na` cell
+    gives `na` (matrix/array of `na` for the others); singular `inv` is a matrix of `na`: data never
+    stops a script. Eigen only for symmetric matrices, else `PINE4037` (TradingView names the same QL
+    algorithm, silent on others).
+- Drawing functions are exactly `drawings::{LINE,LABEL,BOX,LINEFILL,TABLE,POLYLINE}_MEMBERS` and
+  `CHART_POINT_NAMES` (`handles` takes no `set_*`/`get_*`): misspelt members are compile errors;
+  editor offers these names. Drawings store bar indexes and `time_anchored`; `set_xloc` re-reads
+  coordinates and flips it. Label `yloc` stored with its price, ignored (may be `na`) above/below the
+  bar; `PineLayer::label_y` resolves it against the candle, price scale unaffected.
+- `table.cell_set_*` creates a blank cell if undefined (inferred). `text_font_family`
+  (`font.family_default` / `font.family_monospace`) is stored as `FontFamily` on labels, boxes and
+  cells and drawn through `chart_render::font_id` (egui's monospace face), measured in the same face.
+  Bold/italic are not drawn and are warned via `ignored_features`, never silently dropped.
+- Drawing calls bind through `drawings::parameters(name)` (`parameters.rs`, TradingView's order,
+  handle first; `point_parameters` for the `chart.point` form of `line/label/box.new`): constructors,
+  setters, getters, `copy` and `delete` all take their arguments positionally or by name, in any
+  order. A new drawing function gets its entry there (a test fails for a member without one); never
+  read `args[n]`. `pine::compiler::signatures` is the one lookup of a builtin's parameter names
+  (its table, `ta`, collections, drawings): the editor's signature help and `ignored_features` both
+  read it, so a positional argument (`label.new(…, text.format_bold)`) is warned like a named one.
+  A method-style call (`lbl.set_text_formatting(…)`, also on `f()`) is warned under the builtin the
+  checker resolved it to (`Checked::builtin_methods`, by call site); a receiver of unknown type
+  (an untyped parameter) and a `chart.point` held in a variable (so the point form is not seen)
+  are not.
+- Keep drawing geometry in `ui::pine::geometry`. Compare the output of `gallery_of_a_script`
+  in `ui::chart::card::snapshot_tests` with the same size probes in TradingView.
+  - Table and box sizes (`block_font_size`): 8, 10, 14, 20, 36 px. A table sits 10 pt from the
+    edge. Cells are 1.68 font sizes high and add 0.58 font sizes to text width (`cell_padding`).
+  - Label sizes (`label_font_size`): 7, 9, 12, 18, 24 px. Bubbles are 2.1 font sizes high
+    and add 1.55 font sizes to text width (`label_padding`, `label_pointer`). Numeric `Size::Points(n)`
+    is `n` for a table/box and `n * 12 / 14` for a label. `shape_label` keeps normal text
+    size while the bubble and tip offset grow (11, 23, 38, 56, 75 pt). Font widths differ a few
+    percent. Non-label shape text uses the label scale and `plotchar` glyphs use 12 pt, both
+    unmeasured against TradingView.
+  - Box text clips vertically only. Extended boxes reach the plot edge without a border on
+    that side and keep text anchored to stored sides (`geometry::extended_box`). TradingView
+    can shift text onto visible bars before loading older anchors. Scroll back before probing.
+  - Line extensions follow endpoint order, including reversed or vertical lines. Linefill
+    extends only where both lines do (`LineExtend::shared`); each line caps against the plot
+    expanded by its dimensions. Use `geometry::band_triangles` at self-intersections. Box
+    sides instead follow coordinate order.
+
+- Hover tooltips (`tooltip=`, `label.set_tooltip`, `table.cell_set_tooltip`):
+  `hover_targets_in_order` gives drawn rectangles in paint order across scripts (behind-chart labels,
+  other labels, then all tables; filled bubble includes pointer) and must keep sharing
+  `label_geometry` and `table_placements` with the painters. `pine_chart_render::target_at` picks the
+  topmost. Only `LiveOverlays` looks (`Overlays::pointer` is `None` for snapshots), showing egui's
+  tooltip on a copy of the canvas response over the target (egui's delay and "only when still"
+  apply). Repeated `table.cell` resets it. Unverified vs TradingView: delay, wrap width (320 pt
+  here), crosshair hiding.
+- `plotarrow()` = `ArrowOutput` (per-bar value, both colours; `offset`/`show_last` applied by
+  `ArrowOutput::finished` on read). Length `min_height`–`max_height` proportional to value vs the
+  series' largest absolute value (inferred); up arrows under the low, down over the high.
+  `plot.style_stepline_diamond` = `PlotStyle::SteplineDiamond` (diamond where value changes). Shapes
+  in `pine_geometry` (`arrow_shape`, `diamond_points`); test there.
+  `ignored_features::ignored_values` (PINE7004) is empty but kept for the next unsupported constant.
+- `ta.pivot_point_levels`: running period OHLC in `ta::State::pivot` (`ta_extra::PivotPeriod`),
+  starting at each anchor bar; levels set at a period's end hold until the next ends; `developing`
+  uses the running period; Woodie with `developing = true` is a runtime error (`PINE4035`, naming
+  TradingView's RE10128). Classic published formulas (reference lists none); Woodie's uses the
+  setting bar's open. Unchecked against TradingView output. `ta.rci` = Spearman
+  (Pearson on mid-ranks) x 100.
+- `timeframe.change(tf)` is per call site, like `ta.change` of the period: `ta::State::periods` (in
+  `RuntimeState::ta_states`, key `site_key`) holds where the period found by the bar the site last
+  ran on opens, and the same for the bar before (`ta::previous_period`). A run compares the period
+  its own timeframe finds for the current bar with the one kept from the previous bar, so the
+  timeframe may differ from run to run (`h < 12 ? "D" : "W"` changes whenever the two periods open
+  at different times). It is not the previous bar's time cut by the current timeframe.
+  - The first run of a site is false. A site that a branch, a short-circuit, a `switch` arm or a
+    conditionally called function skips keeps what it found on the last bar it ran on. Two call
+    sites, or one function reached from two sites, never share it; inside `request.security` the
+    state is the request's own. The runs of one bar (a loop) all compare with the previous bar,
+    and what the last run found is what the next bar compares with.
+  - `""` is the running series' own timeframe.
+  - Periods are cut on the grid of the series the call runs on (`Session::request_grid`, else the
+    chart's `symbol.grid`), so a request for a stock counts the same from a crypto chart as from a
+    stock one (probe Q1: `"240"`, `"D"` and a mix over ten sessions, 20, 10 and 20, and Bitcoin's
+    72, 12 and 60, from either chart).
+  - On a 24/7 market a period is named by its bucket's start. On a market with closing hours it is
+    named by the first bar the series has in the bucket (`Session::period_of`, from `series_bars`,
+    which a stock script that calls `timeframe.change` therefore keeps): a day, week or month opens
+    with its first bar, so the day, the week that begins with it and the session's first `"240"`
+    are one period, after a holiday too, without a holiday calendar (probe Q2, AAPL 30m around
+    Labor Day and New Year: `"D"` before noon else `"W"` 16 and 20, else `"M"` 21). A history that
+    starts inside a period names it by its first loaded bar. `time("W")` still reads the calendar's
+    Monday where TradingView reads the first traded day (Q2: 8 September against 7).
+  - It does not read the chart's previous bar (`last_committed_open_time` only guards against a
+    repeated bar).
+  - Verified on fixed BTCUSDT and AAPL windows (probes R2/R6/R8/R9 and Q3), including conditional
+    and repeated calls, variable timeframes and `""` in requests. R2 uses BINANCE:BTCUSDT 4h,
+    2026-11-01–15 (14 daily changes when called globally, 13 with the window as a guard).
+    A stock's `""` is unmeasured.
+    Ordinary `ta.*` still pushes history per loop iteration (audit items 20/21).
+
+- `session.*` reads `trading_session::MarketSessions` by `syminfo.type`: crypto 24x7 UTC (session =
+  UTC day); `stock` New York 09:30-16:00 weekdays, pre- from 04:00, post- to 20:00 (on a half day,
+  `session::is_early_close`, regular to 13:00 and post- to 17:00). Charts show the
+  regular session, so `isfirstbar`/`islastbar` equal their `_regular` forms; a bar of a day or more
+  is a whole session (`ismarket` true, pre/post false). First/last bar from the neighbouring bar's
+  open time (`histories["time"]`), stateless. Known gap: `hour`, `dayofweek`, `time(..., session)` and
+  other calendar parts default to UTC, not the exchange zone, so stocks differ from TradingView;
+  `syminfo.timezone` and `session.*` use the exchange zone.
+- `runtime.calculation.mode` = `Session::alert_mode` (set by `ExecutionController::with_alert_mode`
+  for alert subscriptions). `timeframe.main_period` uses `Session::chart_bar_seconds`, set by the
+  security evaluator while `bar_seconds` is the requested timeframe's. `weekofyear`: Sunday–Saturday,
+  week 1 holds January 1 (inferred; reference only says "week number of the year").
+- The chart's bar length (`timeframe.in_seconds()`, the window of a bar's intrabars) is told, not read off
+  the gap between bars: a bucket cut short by midnight (the last of a `59s` day lasts 24 s) or a
+  session's first bar after a night would give a length the chart does not have. The hosts pass the
+  timeframe the chart is set to (`ExecutionController::with_timeframe_seconds`, `time::bucket::seconds_of`,
+  Pine's 30-day month); a price-based chart's candle length (`with_bar_seconds`, which also turns the
+  footprint's intrabars off) comes first; only a caller that passes neither (tests) infers the length.
+  `bar_seconds` is a length (`timeframe.in_seconds()`, comparisons between timeframes), never an extent: where a
+  time-based bar ends is its own close (`Session::bar_end`: `close_time + 1`), which `time_close`, a bar's
+  intrabar window and the completion of a higher-timeframe bar all use. Pine's month is 30 days and a real one
+  has up to 31, and a `59s` day ends in a 24 s bucket. A price-based chart's bars have no close of their own, so
+  they use the length, a month, quarter or year the calendar's (`bucket::close_time`).
+  What the provider could not give for a series (`Session::security_series`, `SeriesAnswer`) is only how things
+  stood: it is asked for again after `security_retry_after` (15 s) and at once after a rebuild. What it did give
+  (even an empty list) is kept for the run, the bars of one history load, and not beyond: a rebuild
+  (`Session::reset`) asks again, since the chart it answered for may have grown or a live candle moved on (the
+  host's own cache answers a repeat of the same span cheaply).
+- `strategy.*` statistics: `strategy_builtins::statistic`, computed from the broker per read (trade
+  lists) except equity extremes, kept by `Broker` as bars arrive (`EquityExtremes`, rolled back with
+  state) and merged with the running bar. Losses negative in averages (`avg_losing_trade`), positive
+  in `grossloss`; drawdown from running peak (starting at initial capital), run-up from running
+  trough; percentages against those. `margin_liquidation_price` stays a warned `na` (no margin model).
+- Trades carry order comments (`OpenTrade::entry_comment`, `Trade::{entry,exit}_comment`; exit
+  `comment_profit` / `comment_loss` replace `comment` on limit / stop fill), shown in trade-list hover
+  (`Trade::comments`) and MCP, and highest/lowest seen price for
+  `strategy.{closed,open}trades.max_runup/max_drawdown(_percent)` (positive, pre-commission, closed
+  quantity). `Broker::process` touches open trades at the open, each trigger price and intrabar path
+  vertex (a trade closed at the next open skips that bar's range); with no pending orders, high and
+  low.
+- `strategy.risk.*` sets rules on `Broker::risk` (latest wins; invalid call changes nothing).
+  `Broker::process` rolls the trading day (exchange zone, `Broker::zone`); `check_risk` runs after
+  each bar's equity is recorded. A hit limit cancels pending orders, closes trades at the bar's
+  close, then `place` ignores orders: `max_drawdown` (from peak equity, cash or %) and
+  `max_cons_loss_days` for good; `max_intraday_loss` (from the day's best equity) and
+  `max_intraday_filled_orders` (per filled order, reversal counts once) until next day.
+  `allow_entry_in` and `max_position_size` act on `strategy.entry` only. Checked at bar closes, so a
+  limit can be passed intrabar unseen. OCA (`oca_name` with `oca_type` cancel or reduce) applies to
+  entries and orders; an exit's own `oca_name` is still ignored.
+- `input.*` arguments matched by name or position in `pine::inputs::arguments` (per-function order;
+  `input.int`/`float` take a range, or `options` when the third place is a list).
+  `InputDefinition::control` gives the editor beyond the value type: `input.price` is a float;
+  `symbol`/`session`/`text_area` and `timeframe` without `options` are strings with own controls
+  (`pine_studio::inputs`). Stored values stay plain `InputValue`, so saved inputs are unchanged.
+  `display` is warned.
+  A value holds its input's declared type (`InputValue::typed`: a whole number for a float input
+  is a float), in defaults, `options` and stored overrides alike. `CompiledProgram::input_sites`
+  maps each `input.*` call to its variable, from the same walk that builds the schema; never find
+  inputs a second way. Value overrides and edits: `pine::inputs::values`.
+  `pine::inputs::points` pairs `input.time` / `input.price` into chart points; `confirm = true`
+  and "Reset points" are in [Interactive inputs](../interactive-inputs.md).
+- `active`: compiled by `pine::inputs::activity` into `InputDefinition::active`, an expression over
+  inputs declared above (by name) and script constants (folded to literals), evaluated by
+  `InputSchema::is_active` on edited values with `compiler::constant_value` (also folds comparisons,
+  `and`/`or`/`not`, `?:`). Failing → card disabled; input keeps its value, script reads it. Anything
+  else (series, call, later input, non-bool) warns `PINE7001` and leaves it editable. MCP input tools
+  ignore it.
+- Declaring a builtin variable's name (`open = 1`, local `float hl2 = ...`, loop counter):
+  `PINE7006` warning; `CE10190` if the builtin was read above it (`structure_validator::check_name`).
+  Neither "always an error" nor the manual's "any read anywhere": the corpus accepts a read below a
+  local shadow outside its block (`aVFtPnUh`) and unread shadows of `low`, `hl2`, `second`
+  (`mwTRA4dO`, `aVFtPnUh`, `5YEHyvSL`). Parameters may reuse the name with a warning. TradingView's
+  message text is undocumented.
+- Calls that skip bars (`check/execution_model.rs`, TradingView's texts, measured 2026-11-29). Three
+  separate checks, so one call can get two: `CW10002` anywhere in the right operand of `and`/`or`
+  (but not in the condition of a ternary written there, nor in a method's or field's receiver);
+  `CW10003` anywhere in a local block a bar can skip (loop bodies, and `if`/`switch`/`while`/`once`
+  decided by a series); `CW10004` a call that is itself the value of a series ternary arm, or of a
+  later `else if` condition or `switch` test of a chain whose first condition is series (followed
+  through operators and method receivers, not into call arguments or `[]`). In a chain only the first
+  condition (with the `switch` subject) and an arm's own decide that arm; `else` follows the first. Only `CW10002` ignores what decides: a branch on an
+  input, constant or `syminfo` value is silent. What is series is decided in `check/series.rs`.
+  A typed parameter is series, and so is what the function makes of it, even from constant arguments.
+  Stateful: `ta.*` except `ta.tr`, `math.sum`, `fixnan`, and every script function or method that
+  calls one or reads the history of its own series (a variable's; not of a call or expression, nor of an object or enum value). Change a rule only with a TradingView
+  measurement. Not copied: a function reading a `var float x = 0.0` global in `if x > 0`, and a
+  `for` body whose condition variable turns series further down. Not measured: library functions
+  (not warned). Tests keep bundled indicators, demos and the committed corpus scripts free of
+  diagnostics. Bump `COMPILER_VERSION` when what a compile reports changes.
+- Compile errors TradingView raises that the parser and checker mirror (measured 2026-11-30):
+  `CE10025` (`syntax/parser.rs`: a collection inside the type template of `array`, `matrix` or `map`,
+  with TradingView's own message per place, and `array[]`/`matrix[]`/`map[]`) and `CE10150`
+  (`identifier_rules::RESERVED_WORDS`: `catch class do ellipse in is polygon range return struct text
+  throw try` as any *declared* name, methods, types, enums, fields, members, import aliases and names
+  inside a block used as a value included; named arguments, the `text.*` namespace and `ta.range` stay
+  free). `array.from` given a collection is `CE10123` (type checker, so only where it knows the type:
+  one passed through an untyped parameter still gets in).
+- A history offset may be a float, as on TradingView: the fraction is dropped toward zero
+  (`close[1.9]` is `close[1]`, `close[-0.5]` is `close`). `ast::history_bars` is that rule; whatever
+  reads an offset before a run (`call_binding/hoist.rs`, `reclaim/history_reads.rs`) uses it too.
+- Keep execution linear in bars and a tick independent of them: move `request.security` site state
+  in and out, share function bodies with `Arc`. Benchmark: `PINE_CORPUS_BARS=5000
+  PINE_CORPUS_REPORT=1`; ticks: the `ticks_after_*` workloads, whose two lengths should take the same
+  time.
+- **Never copy a state.** What may be undone (a realtime tick, a bar run on its own that can fail, a
+  request's developing or read-ahead candle) runs on the state itself under `runtime::rewind`:
+  `checkpoint`, then `rewind` or `release`. There is one chart state, `Session::working`;
+  `uncommitted` says it holds an unconfirmed bar. A history replay (`bulk_replay`) runs unmarked and
+  settles a failure by running again.
+  - A value per bar is a `Log`; objects by handle are a `Table` (arrays, maps, matrices, instances,
+    tables). Both copy only what changes. A builtin that takes an entry out to work on it uses
+    `Table::lend`/`give_back`: `Lent` copies on the first mutable borrow, so reads are free.
+  - A plot-like output's per-bar vectors are only appended to while the script runs, and are listed
+    in `rewind/outputs.rs`; shifts and `show_last` apply to the copy handed out.
+  - Everything else is bounded by the script and copied by `checkpoint`. A new `RuntimeState`,
+    `SecuritySite` or `ta::State` field is placed there (they are destructured, so it does not
+    compile until it is).
+  - Never replace a `Log`, `Table`, history, `ta.*` state or request site wholesale: its marks go
+    with it, and a rewind keeps only the entries it finds. Take a request site out of `securities`
+    through `Session::through_site`.
+  - Not covered: `Session::output` still builds the whole output after every update, and a
+    collection the script grows with the chart is copied by the first tick write to it.
+
+### request.security slices
+
+A `request.security` expression that reads script variables (`longTrend` in
+`request.security(sym, "15", longTrend)`) needs the statements that compute them run on the requested
+series. `runtime::security_slice` finds them at build time, per request.
+
+`syntax::scopes` (`resolve`, once per `build`) is the single scoping authority for static analysis:
+it maps every identifier read, call head, declaration, assignment target, loop variable and function
+parameter to a `Binding` (`Global`, `Local(LocalId)`, `Parameter { function, position }`, `Free`).
+Keyed by source offsets, so it survives cloning the tree. An analysis asks it; it does not re-derive
+Pine's scoping from names. Its rules are the ones `invoke_with` runs with (below), so a change to
+how a name is scoped changes `scopes.rs` and its tests, not each analysis.
+
+The module is a directory: `mod.rs` (`build`, `slice_for`, the position rule), `effects.rs` (what
+functions and statements change), `reads.rs`, `locate.rs` (the blocks around a request), `members.rs`
+(the builtin member tables).
+
+- **What is sliced.** The statements **before the request** that declare, `:=`-reassign or may fill
+  what the expression reads, through other statements and the script's functions. A statement may
+  fill a collection through `array.push(samples, x)`, `samples.push(x)`, a call of the script's own
+  function that changes the parameter it gets the variable as, or the global collection it changes
+  (`Functions::{mutated, global_writes}`, a fixpoint over the call graph). A function that only reads
+  its argument is not replayed. Unknown collection members count as mutating: `READ_ONLY_MEMBERS`
+  lists the array/map/matrix queries and matrix predicates that do not.
+- **Where the statements come from.** The top-level ones before the request's own, and those before
+  the request in the blocks around it (`Location`, found by `locate`; replayed without re-checking
+  the block's condition, since the request was reached). `evaluate_higher_timeframe` runs the slice
+  in the request's own state, before the expression, with its own empty `Session::intrabar` (a
+  `varip` there acts like `var`; the chart's is untouched).
+- **Scoping, aliases and overloads.** Reads and writes are scope-aware, through the bindings: a
+  block's own `level` is not the global. Plain-copy aliases are followed (`alias = samples`, also one
+  a block or a helper makes, and one an inner block reassigns); a builtin's collection argument is
+  found by its `id` label or its position. Aliases are per local (two blocks' `alias` are different
+  `LocalId`s): `Walker` keeps what each was copied from as it walks in source order, a block's
+  additions reach the enclosing block when the statement they belong to ends and never a sibling
+  block, and the globals' aliases are groups of names (`Aliases`). Decisions that depend on the
+  runtime's name-keyed variable table stay by name (a slice that would define a global a
+  request-block local of the same name hides gets no slice). A function call follows the overload
+  the type checker resolved (`Call::target`), all same-name ones when unresolved; a function's
+  parameters, and the names its body declared before reading them, are not
+  reads of a global (a `Local` or `Parameter` binding), the same scoping `invoke_with` runs them
+  with. A dotted call of a builtin namespace (`ta.sma`) never matches a script function called
+  `sma`, for writes as for reads, and a call the type checker resolved to a script method has that
+  method's own effects, not the builtin ones of its name.
+- **Position rule.** A name that is rebound (declared, `:=`) counts only before the statement that
+  reads it (`Facts::writes_needed`, a limit per needed name). A statement's `Facts` are computed once
+  (`FactsCache`), however many requests it precedes. A collection changed through its value,
+  a `var`/`varip` and a `level[1]` read also see later writes.
+- **No slice.** A statement in a block cannot be replayed when it declares something, reads a name a
+  block declared, or sits in a loop or `once` body: when it would be part of the slice, the request
+  gets no slice and reads the chart's values. A name that a block around the request declares before
+  it (`level = 20.0` in the `if` it is in, a loop variable) is not resolved to the global of that
+  name: the expression reads the chart's value (`security_globals`), and when the slice would define
+  a global of that name the request gets no slice. A statement that makes a `request.*` call is never
+  in a slice (nesting; its names keep the chart's value via `security_globals`), and requests inside
+  functions are not sliced.
+- **Alias groups.** Only script globals (`Binding::Global` on both sides of a copy) alias, and a
+  copy (`a := b`, `a = b`, also in the blocks of an expression) reaches only the changes that start
+  after it in the source, or any when it copies into a `var`/`varip`, which keeps it for the next
+  bar (`Aliases::reaching`). A copy after a change in the same loop body is not seen as reaching it.
+- **Alerts.** `alert()` does nothing while a request runs (`security_depth > 0`: a slice, or a
+  function the expression calls): only the chart's own run fires alerts, and the once-per-bar ledger
+  stays its own.
+- **Request context.** Each site starts at `bar_index` −1 (`RuntimeState::before_first_bar`), so its
+  first candle has index 0 and `barstate.isfirst`. `timeframe.change` uses the site's own state.
+  `ChartBar` supplies the caller's state and the loaded series supplies the request's edges.
+  - `isrealtime`: the chart bar is realtime and the candle ends after `Session::history_end` (the
+    last chart history bar's end, or the load instant `now_ms` within a live bar). Already-closed
+    intrabars inside a live chart bar are history. Developing candles on historical chart bars
+    are history too. `ishistory` is its inverse, including the final incomplete candle
+    (probes A/B reruns, 2026-11-23–26, closed AAPL/SAP/7203/BHP, live BTCUSDT and daily replay).
+    Primary NASDAQ and intraday replay remain unmeasured.
+  - `islast`: final requested candle, on every chart bar that reads it. For a folded series use
+    `ChartBar::last_end` (the last chart bar's final instant); for provider data use `SeriesEdges`.
+    `islastconfirmedhistory` is the final requested candle closed by `history_end`, found using
+    the next tradable bucket's end for folds or the last closed candle in the provider list.
+    A closed stock's last candle can have both flags. A lower-timeframe request can have neither
+    on the last confirmed chart bar (probes P12, R3/R4, S2).
+  - `isnew`: true on history and on the first realtime tick of the chart bar that opens the
+    requested candle (`ChartBar::new`). Mid-candle chart bars and later ticks read false. The
+    TradingView feed delay is unmodelled (probe C). Finer candles may open between ticks. A
+    provider series refreshes on realtime ticks only after 30 s (`security_live_refresh`,
+    the host cache lifetime). Failed refreshes keep held data. History runs refresh on rebuild.
+  - `isconfirmed`: true once closed, also for historical `lookahead_on` candles complete by
+    `ChartBar::loaded_end`. A candle still developing at that edge or in realtime is unconfirmed.
+    Live forming intrabars run as ticks without a commit (`ChartBar::has_closed`) and have
+    `islast` and `isrealtime`. A fresh load cannot reproduce flags saved by a run through the
+    candle's close (probes A/B, R1, S4).
+  - `gaps_on` uses `Session::owns_value`: emit on the chart bar closing the requested candle
+    (its developing value on a live bar), or on the opening bar with `lookahead_on`; other bars
+    get `na`. Applies to both own and foreign symbols. Finer requests ignore `gaps` (S6/S6b).
+  - Finer requests, including foreign symbols (`serve_finer_series`), choose the last intrabar,
+    or the first with `lookahead_on`, on history and realtime alike. This differs from Pine's
+    documented realtime behavior (S1/S3/S5). An intrabar belongs to the chart bar containing its
+    final instant (`Session::bar_end`, `serve_intrabars`).
+  - Every bucket helper uses the series' grid (`SymbolInfo::grid` or
+    `SecurityDataProvider::grid`). US stock buckets follow the session, ending at the last
+    tradable slot, including the last weekday's close for days, weeks and months. Use
+    `following_end` to find a successor across nontrading hours. See [Market data](market-data.md#timeframes)
+    for stock parity gaps.
+  - Compare actual bucket ends for higher-timeframe completion (`ChartBar::end`), including
+    31-day months (R5). Use Pine's nominal lengths for timeframe comparisons, including
+    `bucket::nominal_length` when no length was passed. Our nominal month is 2,592,000 s versus
+    TradingView's 2,628,003 (T2). Actual calendar closes come from `bucket::close_time`.
+  - `load_history` receives the live bar's actual `live_open` for `last_bar_time`. Provider ranges
+    are `[start, end)`, through the later of the last bar's calendar end and its open plus
+    chart length (for off-grid stock bars). `Session::reset` clears `security_series`.
+
+- **Lookahead.** Without an offset, `lookahead_on` on a historical chart bar returns the requested
+  bar as it ended, from the period's first chart bar (probe P04). `load_history` keeps the given
+  bars, and the following live bar as it then stood, in `Session::known_bars` (an `Arc`, copied
+  only when `looks_ahead` finds a `lookahead` not literally off; chart replay passes truncated
+  bars). `advance_site` evaluates the known bucket once with `commit = false`
+  (`SecuritySite::ahead`) and reuses it. Another symbol needs none of this. A period still forming
+  at load keeps its load-time value, live price included, on historical bars until rebuild. Bars
+  past the known ones and realtime bars read the developing candle; `expr[1]` + `lookahead_on` is
+  the previous completed bar. Nested requests read ahead through `SecuritySite::known`.
+- **Spans the chart's bars do not fold.** When `time::bucket::nests(requested, chart)` is false
+  (45m on 30m, month on weekly), `security_request` serves the chart's own symbol from the
+  provider (`straddles`), or fails with `PINE4021`.
+- **`calc_bars_count`.** A candle count of the requested timeframe up to the chart's last bar, the
+  forming one included, never elapsed time. Clamped once to `MAX_SERIES_CANDLES`, carried as
+  `SeriesDepth::Newest(n)` in `SecurityKey`. Evaluation starts at `newest_first_index` (provider
+  candles) or `window_start` over `Session::bar_opens` (folded); older chart bars read `na` or an
+  empty array, with no warm-up. On the chart's timeframe it counts chart bars; nested requests have
+  no window (probes D, E). **Known divergence:** TradingView shares one window per timeframe (the
+  largest count wins); here each request has its own.
+- **First candle and warm-up.** A chart opening inside a candle reads it whole from the provider
+  (`SecuritySite::first_candle`, set by `warm_up`) when it completes, and in `ahead_value` only
+  when the run has its last bar. The own-symbol warm-up (`WARM_UP_CANDLES` = 300 in `host::pine`,
+  at least 500 candles in all) deliberately differs from TradingView, which has none. Fetch depth:
+  [Market data](market-data.md).
+- **Returned references.** A result is a `SiteValue` (`runtime/site_value.rs`): arrays, maps,
+  matrices and objects are copied into the value's own heap (`ReferenceExport` remaps nested
+  references in one copy, so repeats stay one object and cycles survive) and copied into the
+  chart's state on every handover, so a push never shows on a later bar or a second call. Missing
+  or unsupported handles, such as drawings, become `na`.
+- **Adding a read-only member.** Add a new array/map/matrix query to `READ_ONLY_MEMBERS`, or a
+  slice will treat it as a write and replay more than needed.
+
+## Editor
+
+- Editing assistance: pure `pine_studio::editor::edit_ops`, not `editor.rs`; text + selection in,
+  one `Edit` or `None` out. Character-offset indices; four-space indent; Pine braces unpaired.
+- `pine_studio::editor::syntax` is the sole per-text classification: strings from the lexer, comment
+  scanning respects strings, names match whole tokens. Never use lexer indent/dedent for editor
+  indentation (incomplete parentheses erase them). Outputs `SyntaxRole`s, never colours;
+  `classify(source, Some(&table))` takes cached `EditorState::symbols()` (scope-aware, authoritative
+  for names), `classify(source, None)` is the lexical fallback for snippets outside the editor.
+  - Colours: `ui::editor_appearance` (`current()` editor, `chrome()` code on app background); never
+    `theme::syntax` or hard-coded colours in editor code. New role/surface → `model/editor_theme/roles.rs`
+    and every built-in theme.
+  - Font: `editor_appearance::editor_font()` (size, line height, `editor-code` family, default
+    built-in JetBrains Mono: `theme::bundled_editor_font`, OFL, see `assets/fonts/README.md`); layout
+    constants follow it (`gutter_width`, `chrome_scale`). No 13-point assumption.
+  - Theme and font owned by `host::editor_theme` (saved after a pause, never while Settings
+    draws); change through it so all windows repaint. See [Editor themes](../editor-themes.md).
+- Completion never compiles, runs, re-lexes or touches network/storage. Builtins from the symbol
+  catalog, signatures from `pine::compiler::signatures`: add new builtins to both. `array.*`/`map.*`
+  come from `array_builtins::KNOWN` / `map_builtins::NAMES` (signatures `parameters()`), no editor
+  edit needed. List shows `COMPLETION_ROWS` (10) and scrolls to the highlight on ↑/↓;
+  `completion_keys` consumes keys before drawing, so set `CompletionView::scroll_to_selected`, don't
+  read `key_pressed`. Accepting an `Item` with `callable` (builtin functions, user `name(args) =>`)
+  writes `name()` with caret inside, unless `(` follows.
+- `pine_studio::editor::diff` is the sole saved-vs-source comparison. Cache `EditorState::changes()`
+  for gutter, status, popover, revert; never diff while painting. Hunks: zero-based half-open ranges,
+  terminators preserved; deleted hunks at `new_lines.start`, no fake rows. `is_dirty()` stays a string
+  comparison.
+- `revert_edit` rejects stale text; apply via `apply_hunk_edit` (one undo step). Only
+  `mark_saved`/`replace_source(saved)` move the baseline. Colors: `theme::editor_diff_*`.
+- `pine_studio::editor::symbols` (go-to-definition, rename) reads lexer tokens, not the AST (no spans
+  for parameters, loop variables, tuple names, aliases; drops unparsable statements), so it works
+  mid-edit. Scopes from each statement's raw leading whitespace; declarations visible from the end of
+  their statement and block; values and callables separate namespaces; members, fields, `lib.fn`
+  unresolved. Cache `EditorState::symbols()` by text hash. Renames are never reasoned about:
+  `SymbolTable::rename` applies, re-analyses, refuses unless every name resolves to the same
+  declaration. Test with CRLF and astral characters; ranges are char indexes.
+- Multiple carets: egui owns the *primary* caret; `editor/carets.rs` keeps others in
+  `CaretState::extra`. With extras, `carets::apply` takes editing/moving keys before egui into pure
+  `pine_studio::editor::multi_cursor` (`edit_ops` per caret, one shared scan, edits applied together;
+  overlap drops the later caret). Any other text change (egui typing, undo, find/replace, rename,
+  sync) fails the `hash` check and drops extras (so undo collapses them); never give extras their own
+  undo history. Escape blurs egui's field before editor code, so `apply` reads
+  `had_focus_last_frame` and re-takes focus. Clicks: `note_pointer` before egui moves the caret,
+  `resolve` on laid-out text after; ⌘/Ctrl-click jumps on a defined name, else adds a caret; ⌥-click
+  always adds one.
+- Suggestion list and signature panel: `egui::Area`s on their own layer (outside the editor's clip
+  rect) following `caret_rect`. `EditorState::caret_hidden` (caret outside visible text, set in
+  `show`) hides both and drops the list so Enter/Tab cannot accept an invisible row. Never
+  `Area::constrain_to` (pins to the edge instead of hiding).
+- Jump flash: `Flash`, the landed character or (`show_line`: profile hot lines, debugger frames) a
+  whole-line band behind text that holds, then fades over 700ms.
+- Constant colours get a swatch (`editor/swatches.rs`, [Pine colour picker](../pine-color-picker.md)),
+  its room a section's `leading_space` from `syntax::layout_job_with_gaps`: text and offsets
+  untouched, but such rows are wider than `columns * char_width`; take positions from the galley,
+  never a column. Detection: lexer tokens in `pine_studio::editor::color_sites`. Picker edits rewrite
+  from the gesture's starting text, one undo step via `UndoGesture`, never a second undo stack.
+- Editor rail: `pine_studio/rail.rs` mounts a right panel around the whole editor column (code,
+  assistant, debugger) and holds the assistant, profiler and debugger buttons, the preview chart's
+  position menu and toggle. It is drawn by `kit::bar::show_column` (the bar's buttons, vertical,
+  icon only); add a panel's button there, not to the top bar, whose right run is empty.
+- Right-click menu, ⌘-hover cue, inline rename box: `editor/navigation.rs`. An egui `Area` takes no
+  focus on its first frame (only measures), so the rename field asks on the second.
+- `pine_studio/menu_bar/` draws File, Edit, View and Theme across the entire editor column,
+  with `ProblemsChip` at the right. Menus produce `Entry` rows and `Cmd` actions. Size with
+  `fitted_menu_rows` / `menu_fit_rows` and use `Entry::Scroll` past `kit::MENU_MAX_HEIGHT`.
+  - Theme rows mirror Settings (Automatic, bundled and custom names, selected check,
+    Configure Themes…). Read `EditorThemeHost::choices()` only while open. `SetEditorTheme`
+    uses the shared host's `select`; `OpenThemeSettings` sends
+    `PineStudioAction::OpenEditorThemeSettings` to `SettingsHost::open_editor_themes`.
+    `with_script_store` uses a placeholder host in tests.
+  - Every Studio context action also appears in the strip except actions on individual list
+    rows (Problems, Logs, debug variables, watches and breakpoint list).
+    Share row builders such as `library::script_actions`, `editor::breakpoint_rows` and
+    `change_rows`.
+  - Strip and macOS menu edits queue an `EditAction` via `EditorState::request_edit` for the
+    next editor frame. Feed the current text to egui's own undoer before undo/redo. Toggle
+    Comment, Duplicate and Move Line share `assists::line_edit` with shortcuts.
+  - When Edit is open, `EditorState::menu_state` uses the stored caret/selection independently
+    of focus (the native menu still gates on focus). Undo availability clones history.
+    Cache declaration/use and line-movement checks by text hash, selection and caret.
+  - If the editor had focus before the menu opened, restore it each frame the menu is open
+    and one frame after selection, provided no other field holds it. An unfocused
+    `TextEdit` collapses selection. The strip and picker consume handled Esc to preserve
+    the editor's find bar and extra carets.
+
+## Drawer tabs
+
+- Report, Problems, Profile share `pine_studio::drawer::tab_chrome`: 46px toolbar with a
+  `state_field`, hairline, cards of rows. Logs (`ui::pine::logs_view`, shared with the chart
+  workspace) mirrors it; keep `TOOLBAR_HEIGHT`, `MARGIN`, `BUTTON` equal.
+- Width before height: `chrome::wide` (520pt) puts parts in `chrome::columns`;
+  `pine_logs_view::intro` puts a picture beside its steps. Nothing outside a scroll area may exceed
+  the drawer (minimum 90pt): bodies `chrome::scroll`, empty states `centered` (scrolls), scroll areas
+  `min_scrolled_height(0.0)` (egui's default 64 overflows a short drawer). `drawer_tabs_tests` asserts
+  fit at five sizes; `DEGENVIEW_GALLERY_DIR` for pictures.
+- Empty tabs: `centered` + `pine_logs_view::intro` (picture, three steps, example; see
+  `drawer_intro`), never a bare text placeholder. Inputs too (`drawer_intro::inputs`,
+  `drawer_tabs_tests::inputs_fit_the_drawer` at five sizes).
+- Pine Studio with no scripts (`pine_studio::library::empty_library`): detail area `centered` +
+  `intro`, the two ways to begin as footer; the script picker's list a short form with the same
+  picture (`empty_library::short`). No-match search stays the small "No matches" tile. Pictures: `cargo test --lib empty_library -- --ignored`
+  with `DEGENVIEW_GALLERY_DIR` set.
+- Problems copy button copies all problems (errors first); right-click a row copies it or just its
+  message.
+- `pine_report::show` / `report_content` (chart settings) keep the compact look. The drawer's Report
+  has its own: `drawer/figures.rs` (net profit large, key figures, quieter ones, aligned `grid`),
+  `drawer/plot.rs` (the equity and simulation charts: scale at the right edge with the capital,
+  readout under the pointer), `drawer/trades.rs` (aligned columns; bars held gives way first when
+  narrow). Pictures in both themes: `cargo test --lib gallery_of_the_report -- --ignored` with
+  `DEGENVIEW_GALLERY_DIR`.
+- Report's Simulation card (`drawer/simulation.rs`) shows `pine::strategy::monte_carlo`: closed
+  trades redrawn with replacement (fixed seed, so a report always gives the same figures). Drawing
+  with replacement is what spreads the final equity (a sum of the drawn profits, so order never
+  changes it); order only shapes the path, so it matters to drawdown. Say that, never "how much came
+  from the order". Profits are added as money, so a percent-of-equity strategy is approximated, not
+  compounded. Takes `MIN_TRADES` (10) to `MAX_TRADES` (20,000) closed trades: runs shrink from 1,000
+  to 100 as the list grows, and `DRAW_BUDGET` is never exceeded, which is why a longer list is
+  refused (`Unavailable`) instead of run. A loss is judged on the run's accumulated gain with a
+  rounding tolerance, not `equity < initial`, and drawdown is not capped at 100%. Frames reuse the
+  answer (or the refusal) until `trades_fingerprint` changes; never run the resampling per frame.
+  Figures are painted galleys, so each carries an accessibility label (`Figure::spoken`). Compact
+  chart settings report does not show it.
+
+## Manager lifecycle
+
+- **Scripts edited outside the app** (a person's editor, a coding agent in the Scripts folder) reach
+  the open editor via `pine_studio::library::external` (pure state machine; `mod.rs` does I/O,
+  `disk_banner` asks). The library rescans every 1.5 s (`PineStudio::begin_frame`); the open script's metadata is read every
+  ~400 ms (`ScriptStore::file_stamp`); a moved or settling file triggers a rescan and
+  `reconcile_open`. Act only on the same text seen twice, 300 ms apart (never load half-written
+  files).
+  - **Clean editor**: show file text via `editor::apply_script` (one undo step) + `mark_saved`;
+    "Reloaded" note in the status strip.
+  - **Unsaved typing is never overwritten**: banner offers *Reload from disk* (undoable) or *Keep my
+    version* (`rebase_saved`: typing stays, file text becomes the saved baseline, so a later Save
+    overwrites on purpose); Save held while open.
+  - **Saving checked at the store**: `save_open` uses `ScriptStore::save_if_unchanged(id, source,
+    saved_source)`; a file rewritten since the last look is never silently overwritten (next look
+    asks at once, `Watch::force`). Equality ignores a missing final newline (`external::same_text`).
+  - Not covered: chart instances keep their added source (as after any Save); outside edits make no
+    revision; drafts of non-open scripts are unprotected from outside edits.
+- `PineStudio` owns its window. `workspace::PreviewState` drives one crypto/stock preview (debounced
+  apply, stale output, no alert coordinator). `pine_studio::inputs` renders a precompiled
+  `InputSchema`, shared with chart settings.
+- Scripts can fail at run time after compiling (some names judged only when run).
+  `pine_studio::drawer::problems` is the one problem list: compile diagnostics plus chart and profile
+  failures, each only if its run was of the editor's current text, never beside a compile error.
+  Problems tab, badge, editor chip and red underline all read it; never handle a failure in one place
+  only. `ExecutionController` keeps `last_error`; a no-change update repeats it (else it reads as
+  success).
+- **New builtins are registered in `pine::compiler::registry`**, which gathers module name lists
+  (`array_builtins::KNOWN`, `math::SUPPORTED`, `drawings::NAMESPACES`, `strategy_builtins::NAMES`, …)
+  plus inline-evaluated names (`TA_INLINE`, `STR_INLINE`, `OTHER_FUNCTIONS`); compiler and completion
+  read it. Module tables remain the interpreter's dispatch: add there **and**, if inline, to the
+  registry. Two guards: every registered function runs and is not `PINE4007` (registry ⊆ runtime);
+  every `"ns.member"` literal under `src/pine` in a closed namespace is registered or a known value
+  (runtime ⊆ registry).
+- **Closed** namespace (`registry::CLOSED`): unregistered call is `PINE3053` error with "Did you
+  mean". **Value-closed** (`CLOSED_VALUES`): unknown variable read is `PINE3050`. A builtin *function* read without a call (`plot(ta.sma)`, `x = nz`) is `PINE3050` too, in any namespace, open or closed, unless a value has that name (`ta.tr`, `time`): TradingView calls it an undeclared identifier (`name_check::is_function_read`). Add a namespace only
+  when both guards pass and the Pine corpus is unchanged. `request` stays open (own `PINE9003`);
+  `syminfo`, `strategy`, `runtime` stay open for values (Pine adds variables; `syminfo.cftc_code`
+  failed the corpus). A false error on a working script is worse than a missed typo.
+- **Own functions and methods are bound too.** The type checker resolves a callable (`callables.rs`;
+  id = position among top-level functions); `call_binding::bind` writes `Expression::Call::target`;
+  `Session::call_target` runs `Session::callables[target]`, a dotted call's receiver as first
+  parameter (`Supplied`). Untypeable calls keep the by-name path in `user_methods.rs`.
+  `Session::ignore_routes` disables both `route` and `target`. Read
+  [User-defined methods](../pine-user-methods.md) before changing either side; check with
+  `tools/pine-bench.sh` (`user_functions*` / `user_methods*` twins must stay equal).
+- **Builtin calls are routed, not searched** (a per-execution search of `Session::call`'s families
+  cost ~100 string tests before `ta.sma`, 180 before `plot`). At session build `call_binding::bind`
+  sets `Expression::Call::route` on every call nothing in the program can capture (no function,
+  method, type or import alias of that name or head); `call_routed` (`call_routes.rs`) goes straight
+  to the family. The chain handles the rest (user functions/methods, variable receivers like
+  `levels.push`, `request.*`, `log.*`, `ticker.*`, debugger watch expressions, parsed separately and
+  never bound) and is the backstop raising `PINE4007`. Each family is one method both entrances call.
+  - **New builtin → a family. New family → a `Route`, an arm in `route_of` in chain order, an arm in
+    `call_routed`.**
+  - Fail-safe: a family returning `None` hands back to the chain (wrong route costs time, not
+    correctness).
+  - Guards: `call_binding_tests` (every registered function both ways, four argument shapes;
+    workloads both ways; user methods/types/aliases that must stay on the chain) and
+    `PINE_CORPUS_DUAL=1` (every community script both ways). Bench with `tools/pine-bench.sh`:
+    `many_ta`, `many_math`, `many_str`, `plots_and_drawings`, `containers`, `map_counting`.
+- **A `[]` on a call in a lazy operand runs the call on every bar** (`call_binding::hoist`, after
+  `syntax::rename` and before `bind`, libraries included). `cond ? ta.sma(close, 3)[1] : na`, the right side of
+  `and`/`or`, the arms of an `if`/`switch` used for a value and a `switch` condition after the first read
+  the value the call has when it runs on every bar (TradingView: P09 S3, P10 C1-C3), while the call
+  without `[]` keeps its own state. The call moves, unchanged and with its `site`, into a synthetic
+  declaration `\u{1}h<n> = <call>` before its statement, and the operand reads `\u{1}h<n>[k]`: the
+  ordinary history of a variable, no new runtime code.
+  - Hoist only total calls: safe on a skipped bar and free of side effects.
+    `Calls::expression` must decide every AST variant. `call_binding::total::is_total` allows
+    infallible math (excluding `math.random`) and table-driven `ta`; fallible inline/extra
+    `ta` and scalars must be tested in `total::NAMES` or `REFUSED`. Unknown, collection,
+    string, request, method and drawing calls stay. History offsets must be literal and
+    nonnegative (`PINE4006`). A call that reads its own statement's binding stays.
+  - Total user functions compute with local declarations and total calls, including default
+    arguments. Exclude global assignments, field reads/writes, methods, `while` and
+    `for … in`. Counting loops need literal bounds and a nonzero step with guaranteed
+    progress (beware bounds past 2^53 and steps below two float gaps).
+  - Keep hoisting within `RUN_AHEAD_WORK` (100k statements/iterations, counting callees and
+    multiplying enclosing loop passes). An unbounded loop or exceeding `MAX_WALKS` (including
+    by-name library call cycles) exhausts the allowance. The estimate excludes how often
+    the containing function is called. Hoisting can still push a near-limit script over its
+    per-bar budget (20 million instructions, PINE8004).
+
+  - Nothing moves out of a loop inside an arm or a `while` condition.
+  - **Scope**: the script's own statements and the libraries it imports. A lazy `call[]` written
+    directly inside a `request.*` expression is not moved (that expression runs on the requested
+    series, in the request's own state), so it keeps its old reading, `na` on the bars its branch
+    skips; the same expression on the chart is hoisted (`a_lazy_history_directly_inside_a_request_expression_is_not_run_ahead`).
+    A variable the request reads is replayed by its slice, hoisted call included.
+  - `SYNTHETIC` (`syntax::ast`) starts the name; `Statement::is_synthetic` makes the debugger's
+    `hook_before`/`hook_after` skip it and `SourceMap`/`RegionTable` leave it out, so the debugger shows
+    no such variable or stop (it can stop where a moved call fails, which only a resource limit does,
+    and a breakpoint in a function a moved call runs is hit on bars the guard excludes). The profiler times
+    it as the statement it came from, written in the open region (`RegionTable::statement_around`,
+    `ProfileRuntime::enter_run_ahead`), without counting an execution; its time goes into the
+    statement's next execution (an execution of its own when the bar is cut before the statement
+    starts), so Slowest is never below the average. A function is named to the
+    profiler by its declaration (`RuntimeFunction::declared_at`), never by its first body statement,
+    which may be a synthetic one. Its range starts at the call, unique among declarations in
+    `syntax::scopes`.
+  - A hoist inside a block runs when the block does, so the history carries over the bars it did not run
+    (not measured on TradingView).
+  - Not part of the hoist, and still different from Pine: `nz(a, ta.sma(…))` evaluates its second
+    argument only when `a` is `na` (`Session::scalar_call`), where Pine evaluates both.
+- A run-time failure has no profile (`Profiler::finish`), only the failure, also in Problems.
+- Never close a Pine Studio tab or quit over unsaved editor text or retained drafts without the
+  `unsaved` flow. Tab close starts `begin_exit(CloseTab)` and cancels close; quit/update restart use
+  `DegenViewApp::request_quit` plus the native termination intercept. Failed save cancels exit.
+  Don't Save restores saved text and calls `ScriptStore::discard_draft`.
+- `pine_studio::library::demo` seeds examples once and on demand from an empty state; deleted demos
+  stay deleted. Names = filenames, no “Demo” prefix. Examples: original GPL-compatible work, zero
+  diagnostics including warnings.
+
+`src/pine/tests/corpus.rs` uses the optional cached community corpus in `tools/pine-corpus/`. Reduce
+failures with original code; never copy corpus scripts into the repository.
+
+## iCloud Sync
+
+User scripts sync as files via `sync::record::scripts::ScriptSink` (`host::sync::scripts::StoreScriptSink` over `store::scripts::ScriptStore`).
+Drafts and revisions never sync; unmodified bundled examples are neither uploaded nor kept over an
+incoming same-name script; text being typed is never overwritten (incoming waits in the sync inbox).
+Two edits to one script keep both; the loser becomes a conflict-copy script. Sync code writes script
+files only through the sink. See [iCloud Sync](../icloud-sync.md).

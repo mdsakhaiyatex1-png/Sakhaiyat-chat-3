@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DegenView</string>
+    <string name="alert_channel_name">Price &amp; Pine Alerts</string>
+    <string name="alert_channel_description">Real-time market price and Pine Script alert triggers</string>
+    <string name="service_channel_name">Background Alert Monitor</string>
+    <string name="service_channel_description">Keeps DegenView price and webhook alerts active in the background</string>
+    <string name="service_notification_title">DegenView Alert Monitor Active</string>
+    <string name="service_notification_body">Watching active price alerts and webhooks in the background</string>
+</resources>
