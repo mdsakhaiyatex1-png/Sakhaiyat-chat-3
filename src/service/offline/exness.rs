@@ -43,7 +43,7 @@ const EMPTY_BODY_HASH: &str = "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU";
 
 /// What the `api` file holds, once read.
 #[derive(Clone)]
-struct Config {
+pub struct Config {
     api_key: String,
     signing: SigningKey,
     account_id: String,
