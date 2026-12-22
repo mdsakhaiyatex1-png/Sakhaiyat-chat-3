@@ -22,6 +22,11 @@ jobs:
 
       - name: Set up Android SDK & NDK r27
         uses: android-actions/setup-android@v3
+        with:
+          # The default `tools platform-tools` fails now: Google removed the
+          # `tools` package ("Failed to find package 'tools'"). platform-tools
+          # and everything else this build needs is installed by the next step.
+          packages: ""
 
       - name: Install Android SDK Platform 35 & NDK 27.2.12479018
         run: |
