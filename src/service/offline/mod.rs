@@ -38,6 +38,12 @@ use store::Store;
 pub use download::{Progress, Report};
 pub use exness::{FileStatus, create_file, file_status};
 
+/// This build's `api` file, written on first run where the phone cannot write one by hand.
+#[cfg(target_os = "android")]
+pub fn seed_api_file() {
+    exness::seed_baked_file();
+}
+
 /// What the download job is doing right now, as the page reads it: no file, no queue, just the
 /// job's own answer while it runs and its report when it ends.
 #[derive(Clone, Debug, Default, PartialEq)]

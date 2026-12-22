@@ -69,6 +69,8 @@ pub fn init_from_android_app(app: &android_activity::AndroidApp) {
             .join("Downloads");
         apply_paths(&internal, &data, &cache, &downloads);
     }
+    // The keys of this build go into the app's own `api` file before anything reads it.
+    crate::service::offline::seed_api_file();
 }
 
 /// What the soft keyboard typed, as the frame about to run should see it.

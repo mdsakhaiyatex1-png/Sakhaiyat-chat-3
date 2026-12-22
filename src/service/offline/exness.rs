@@ -424,6 +424,44 @@ exness_access_point=
     Ok(path)
 }
 
+/// The keys baked into this build. A phone has no easy way to write the `api` file by hand, so
+/// the first run writes one that already holds them; the account and gateway lines stay empty
+/// for the Settings page to report until they are filled in.
+#[cfg(target_os = "android")]
+mod baked {
+    pub(super) const API_KEY: &str =
+        "exnsk-14390a2ea7e15dae0c5144b997810e76f0bebf9e5303990862f22dbe5307a955";
+    pub(super) const SECRET_KEY: &str = "57a2974c8bb0064419b7b71250cbabd0eee3fed2304ad32d1e356d5e5d18ad3724032887ad2904ff3c8c463c4641e488dab4a271cfbdeb5b0d2bf4cd03387f09";
+}
+
+/// Writes this build's `api` file once, when the app finds none — the first run of a phone
+/// install, before anything asks for the keys.
+#[cfg(target_os = "android")]
+pub(super) fn seed_baked_file() {
+    if find().is_some() {
+        return;
+    }
+    let Some(dir) = crate::paths::data_dir() else {
+        return;
+    };
+    let path = dir.join("api");
+    if path.exists() {
+        return;
+    }
+    let content = format!(
+        "# Exness API — written by this build on first run. Keep it private.\n\
+         exness_api_key={}\n\
+         exness_secret_key={}\n\
+         # The account and the access point complete the file; until they are set the\n\
+         # live tail waits and everything else runs.\n\
+         exness_account_id=\n\
+         exness_access_point=\n",
+        baked::API_KEY,
+        baked::SECRET_KEY,
+    );
+    let _ = std::fs::write(path, content);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
