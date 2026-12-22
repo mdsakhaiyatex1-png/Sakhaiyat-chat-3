@@ -194,7 +194,7 @@ pub fn venue_group(source: DataSource) -> &'static str {
         | DataSource::Gate
         | DataSource::Mexc => tr!("Crypto exchanges"),
         DataSource::DexScreener | DataSource::CoinGecko => tr!("DEX & aggregators"),
-        DataSource::Alpaca | DataSource::Oanda => tr!("Stocks & forex"),
+        DataSource::Alpaca | DataSource::Oanda | DataSource::Dukascopy => tr!("Stocks & forex"),
         DataSource::Polymarket | DataSource::Kalshi => tr!("Predictions"),
         DataSource::CoinMarketCap => tr!("Index"),
     }

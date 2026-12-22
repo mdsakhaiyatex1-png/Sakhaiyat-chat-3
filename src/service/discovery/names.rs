@@ -62,8 +62,8 @@ impl Directory {
                 quote: None,
             },
             // Oanda's own name describes the whole instrument ("Germany 30").
-            DataSource::Oanda if own.base.is_some() => own,
-            DataSource::Oanda => AssetNames {
+            DataSource::Oanda | DataSource::Dukascopy if own.base.is_some() => own,
+            DataSource::Oanda | DataSource::Dukascopy => AssetNames {
                 base: currency_name(&base).map(str::to_owned),
                 quote: quote
                     .and_then(|quote| currency_name(&quote))

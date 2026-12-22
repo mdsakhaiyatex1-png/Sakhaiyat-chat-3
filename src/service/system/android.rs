@@ -5,6 +5,7 @@
 #![cfg(target_os = "android")]
 
 use crate::model::alert::AlertNotificationPermission;
+use eframe::egui;
 use jni::objects::{Global, JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jlong};
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};

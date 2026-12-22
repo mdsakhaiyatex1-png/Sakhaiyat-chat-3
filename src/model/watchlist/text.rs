@@ -318,6 +318,18 @@ fn instrument_from(token: &str) -> Result<WatchlistInstrument, String> {
             }
             Ok(item(source, &symbol, &symbol.replace('_', "/"), &symbol))
         }
+        DataSource::Dukascopy => {
+            let symbol = rest.to_uppercase();
+            let valid =
+                (3..=24).contains(&symbol.len()) && symbol.chars().all(is_upper_alphanumeric);
+            if !valid {
+                return Err(
+                    "Dukascopy instruments are written together, like EURUSD or XAUUSD"
+                        .to_owned(),
+                );
+            }
+            Ok(item(source, &symbol, &symbol, &symbol))
+        }
         DataSource::Kraken => {
             let valid = rest.split_once('/').is_some_and(|(base, quote)| {
                 [base, quote]

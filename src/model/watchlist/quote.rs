@@ -29,7 +29,8 @@ impl ChangeBasis {
             | DataSource::Mexc
             | DataSource::CoinGecko
             | DataSource::DexScreener
-            | DataSource::Oanda => Self::Rolling24h,
+            | DataSource::Oanda
+            | DataSource::Dukascopy => Self::Rolling24h,
             DataSource::Alpaca => Self::PreviousClose,
             DataSource::Polymarket | DataSource::Kalshi | DataSource::CoinMarketCap => Self::Window,
         }
@@ -166,7 +167,8 @@ pub fn refresh_interval_secs(source: DataSource) -> u64 {
         | DataSource::Oanda => 5,
         DataSource::DexScreener => 10,
         DataSource::CoinGecko | DataSource::Polymarket | DataSource::Kalshi => 30,
-        DataSource::CoinMarketCap => 0,
+        // Dukascopy has no quote provider in the engine: nothing to poll.
+        DataSource::CoinMarketCap | DataSource::Dukascopy => 0,
     }
 }
 
@@ -186,7 +188,7 @@ pub fn maximum_age_secs(source: DataSource) -> i64 {
         // Coinbase is refreshed from REST every 30 seconds when the socket has been quiet.
         DataSource::Coinbase => 90,
         DataSource::CoinGecko | DataSource::Polymarket | DataSource::Kalshi => 120,
-        DataSource::CoinMarketCap => 0,
+        DataSource::CoinMarketCap | DataSource::Dukascopy => 0,
     }
 }
 
