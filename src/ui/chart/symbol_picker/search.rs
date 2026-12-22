@@ -33,7 +33,7 @@ const RELATED_LIMIT: usize = 6;
 
 /// The markets the picker lists, in the order the providers are asked (and so the order exchanges
 /// that list the same market appear in).
-pub const PROVIDERS: [DataSource; 11] = [
+pub const PROVIDERS: [DataSource; 12] = [
     DataSource::Binance,
     DataSource::Coinbase,
     DataSource::Okx,
@@ -45,6 +45,7 @@ pub const PROVIDERS: [DataSource; 11] = [
     DataSource::CoinGecko,
     DataSource::Alpaca,
     DataSource::Oanda,
+    DataSource::Dukascopy,
 ];
 
 /// The prediction markets the Predictions tab asks, in the order their answers are listed.
@@ -94,11 +95,12 @@ impl Scope {
         match self {
             Self::All | Self::Watchlists => PROVIDERS.contains(&source),
             Self::Stocks => source == DataSource::Alpaca,
-            Self::Forex => source == DataSource::Oanda,
+            Self::Forex => matches!(source, DataSource::Oanda | DataSource::Dukascopy),
             Self::Crypto => {
                 PROVIDERS.contains(&source)
                     && source != DataSource::Alpaca
                     && source != DataSource::Oanda
+                    && source != DataSource::Dukascopy
             }
             Self::Predictions => PREDICTION_PROVIDERS.contains(&source),
             Self::Dashboards => source == DataSource::CoinMarketCap,
@@ -168,7 +170,7 @@ pub fn popular() -> Vec<SearchResult> {
 pub fn market_kind(source: DataSource) -> &'static str {
     match source {
         DataSource::Alpaca => tr!("Stock"),
-        DataSource::Oanda => tr!("Forex"),
+        DataSource::Oanda | DataSource::Dukascopy => tr!("Forex"),
         DataSource::Polymarket | DataSource::Kalshi => tr!("Prediction"),
         DataSource::CoinMarketCap => tr!("Index"),
         _ => tr!("Crypto"),
@@ -477,6 +479,9 @@ mod tests {
         assert!(Scope::Stocks.includes(DataSource::Alpaca));
         assert!(!Scope::Stocks.includes(DataSource::Coinbase));
         assert!(Scope::Forex.includes(DataSource::Oanda));
+        assert!(Scope::Forex.includes(DataSource::Dukascopy));
+        assert!(Scope::All.includes(DataSource::Dukascopy));
+        assert!(!Scope::Crypto.includes(DataSource::Dukascopy));
         assert!(!Scope::Forex.includes(DataSource::Binance));
         assert!(Scope::Predictions.includes(DataSource::Polymarket));
         assert!(Scope::Predictions.includes(DataSource::Kalshi));
@@ -536,9 +541,13 @@ mod tests {
     #[test]
     fn a_scope_offers_only_its_own_venues() {
         assert_eq!(Scope::Stocks.venues(), [DataSource::Alpaca]);
-        assert_eq!(Scope::Forex.venues(), [DataSource::Oanda]);
+        assert_eq!(
+            Scope::Forex.venues(),
+            [DataSource::Oanda, DataSource::Dukascopy]
+        );
         assert!(!Scope::Crypto.venues().contains(&DataSource::Alpaca));
         assert!(!Scope::Crypto.venues().contains(&DataSource::Oanda));
+        assert!(!Scope::Crypto.venues().contains(&DataSource::Dukascopy));
         assert_eq!(Scope::All.venues().len(), PROVIDERS.len());
         assert_eq!(Scope::Watchlists.venues().len(), PROVIDERS.len());
         assert_eq!(Scope::Predictions.venues(), PREDICTION_PROVIDERS);
@@ -570,6 +579,7 @@ mod tests {
             DataSource::DexScreener,
             DataSource::CoinGecko,
             DataSource::Oanda,
+            DataSource::Dukascopy,
         ] {
             search
                 .answers

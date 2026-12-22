@@ -12,7 +12,7 @@ pub fn column(result: &SearchResult, names: &AssetNames) -> String {
         return event_title(result).to_owned();
     }
     match result.source {
-        DataSource::DexScreener | DataSource::Oanda => both(names),
+        DataSource::DexScreener | DataSource::Oanda | DataSource::Dukascopy => both(names),
         _ => names.base.clone().unwrap_or_default(),
     }
 }
