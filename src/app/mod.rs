@@ -467,6 +467,44 @@ impl DegenViewApp {
             android_last_focus: None,
         }
     }
+
+    /// The system back button: close the top of the stack the way the header's ✕ does — a
+    /// dropdown first, then Settings, Alerts, the financials sheet — and with nothing of those
+    /// open, send Escape to whatever the charts hold (a menu, a draft, a tool in hand).
+    #[cfg(target_os = "android")]
+    fn android_back(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let settings_open = self
+            .settings_host
+            .lock()
+            .map(|host| host.is_open())
+            .unwrap_or(false);
+        if settings_open {
+            if let Ok(mut host) = self.settings_host.lock() {
+                host.set_open(false);
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if self.alerts.is_window_open() {
+            self.close_alerts_inline();
+            ctx.request_repaint();
+            return;
+        }
+        if self.financials.symbol_title().is_some() {
+            self.financials.close();
+            ctx.request_repaint();
+            return;
+        }
+        for pressed in [true, false] {
+            raw_input.events.push(egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+    }
 }
 
 impl eframe::App for DegenViewApp {
@@ -570,44 +608,6 @@ impl eframe::App for DegenViewApp {
             && !text.is_empty()
         {
             raw_input.events.push(egui::Event::Paste(text));
-        }
-    }
-
-    /// The system back button: close the top of the stack the way the header's ✕ does — a
-    /// dropdown first, then Settings, Alerts, the financials sheet — and with nothing of those
-    /// open, send Escape to whatever the charts hold (a menu, a draft, a tool in hand).
-    #[cfg(target_os = "android")]
-    fn android_back(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        let settings_open = self
-            .settings_host
-            .lock()
-            .map(|host| host.is_open())
-            .unwrap_or(false);
-        if settings_open {
-            if let Ok(mut host) = self.settings_host.lock() {
-                host.set_open(false);
-            }
-            ctx.request_repaint();
-            return;
-        }
-        if self.alerts.is_window_open() {
-            self.close_alerts_inline();
-            ctx.request_repaint();
-            return;
-        }
-        if self.financials.symbol_title().is_some() {
-            self.financials.close();
-            ctx.request_repaint();
-            return;
-        }
-        for pressed in [true, false] {
-            raw_input.events.push(egui::Event::Key {
-                key: egui::Key::Escape,
-                physical_key: Some(egui::Key::Escape),
-                pressed,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            });
         }
     }
 

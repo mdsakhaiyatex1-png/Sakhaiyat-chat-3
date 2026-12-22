@@ -172,18 +172,18 @@ mod tests {
         let feed = Arc::new(FakeFeed::default());
         let fetch: Arc<dyn Fetch> = feed.clone();
         let cancel = Arc::new(AtomicBool::new(false));
-        let mut seen = Vec::new();
+        let seen = std::cell::RefCell::new(Vec::new());
         let report = run(
             &["EURUSD".to_owned()],
             &store,
             &fetch,
             &cancel,
-            &|progress| seen.push((progress.days_done, progress.days_total)),
+            &|progress| seen.borrow_mut().push((progress.days_done, progress.days_total)),
             DAY + 86_400_000,
             Duration::ZERO,
         );
         assert_eq!(report.symbols[0].days_written, 365);
-        assert_eq!(seen.last().expect("progress").0, 365);
+        assert_eq!(seen.borrow().last().expect("progress").0, 365);
         // The store holds the year: today through364 days back, nothing older.
         let (days, bytes) = store.stats("EURUSD");
         assert_eq!(days, 365);
@@ -211,7 +211,7 @@ mod tests {
         // The held day counts as skipped; today (the held one) is still fetched again.
         assert_eq!(report.symbols[0].days_skipped, 364);
         assert_eq!(report.symbols[0].days_written, 1);
-        assert_eq!(feed.0.lock().expect("a lock").len(), 1);
+        assert_eq!(feed.asked().len(), 1);
         let _ = root;
     }
 

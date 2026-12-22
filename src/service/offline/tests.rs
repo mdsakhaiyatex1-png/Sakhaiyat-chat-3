@@ -312,7 +312,7 @@ fn a_quote_carries_the_close_of_the_day_before() {
     let quote = service.quote("EURUSD", DAY + 3 * 3_600_000).expect("a quote");
     assert_eq!(quote.price, 1.12);
     assert_eq!(quote.previous_day_price, Some(1.09));
-    assert_eq!(quote.timestamp, DAY + 60_000 - 1);
+    assert_eq!(quote.timestamp_ms, Some(DAY + 60_000 - 1));
     let _ = std::fs::remove_dir_all(&root);
 }
 
