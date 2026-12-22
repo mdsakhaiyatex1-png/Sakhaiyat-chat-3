@@ -67,6 +67,13 @@ class MainActivity : GameActivity() {
         ViewCompat.requestApplyInsets(window.decorView)
     }
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (!DegenViewBridge.nativeBackPressed()) {
+            super.onBackPressed()
+        }
+    }
+
     override fun onDestroy() {
         DegenViewBridge.detachActivity(this)
         super.onDestroy()

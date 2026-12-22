@@ -66,7 +66,12 @@ pub(super) fn run(ctx: &egui::Context, state: &mut EditorState, action: EditActi
     match action {
         EditAction::Undo => changed = step_history(ctx, state, false),
         EditAction::Redo => changed = step_history(ctx, state, true),
-        EditAction::Cut | EditAction::Copy | EditAction::Paste => clipboard(ctx, state, action),
+        EditAction::Cut => changed = cut(ctx, state),
+        EditAction::Copy => copy(ctx, state),
+        EditAction::Paste => match paste(ctx, state) {
+            Some(edited) => changed = edited,
+            None => clipboard(ctx, state, EditAction::Paste),
+        },
         EditAction::SelectAll => select_all(ctx, state),
         EditAction::Find => {
             open_find(ctx, state);
@@ -141,6 +146,84 @@ fn select_all(ctx: &egui::Context, state: &EditorState) {
         CCursor::new(state.source.chars().count()),
     )));
     edit_state.store(ctx, state.id);
+}
+
+/// Replaces `range` (in characters) with `with`, puts the caret after it and returns what was
+/// there. The text is the editor's own: the field reads it back on its next frame.
+fn splice(ctx: &egui::Context, state: &mut EditorState, range: Range<usize>, with: &str) -> String {
+    let chars: Vec<char> = state.source.chars().collect();
+    let start = range.start.min(chars.len());
+    let end = range.end.min(chars.len()).max(start);
+    let taken: String = chars[start..end].iter().collect();
+    if taken.is_empty() && with.is_empty() {
+        return taken;
+    }
+    let mut edited = String::with_capacity(state.source.len() - taken.len() + with.len());
+    edited.extend(&chars[..start]);
+    edited.push_str(with);
+    edited.extend(&chars[end..]);
+    state.source = edited;
+    state.select_to = None;
+    let mut edit_state = TextEditState::load(ctx, state.id).unwrap_or_default();
+    edit_state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(
+        start + with.chars().count(),
+    ))));
+    edit_state.store(ctx, state.id);
+    taken
+}
+
+/// Cut: the selection leaves the text and goes to the clipboard. Done here rather than through
+/// `ViewportCommand::RequestCut` because the platform round trip does not reach this field on
+/// every backend the app runs on.
+fn cut(ctx: &egui::Context, state: &mut EditorState) -> bool {
+    let range = selection(ctx, state);
+    if range.is_empty() {
+        return false;
+    }
+    let taken = splice(ctx, state, range, "");
+    if taken.is_empty() {
+        return false;
+    }
+    ctx.copy_text(taken);
+    true
+}
+
+/// Copy: the selection goes to the clipboard; the text is untouched.
+fn copy(ctx: &egui::Context, state: &EditorState) -> bool {
+    let range = selection(ctx, state);
+    if range.is_empty() {
+        return false;
+    }
+    let taken: String = state
+        .source
+        .chars()
+        .skip(range.start)
+        .take(range.end.saturating_sub(range.start))
+        .collect();
+    if !taken.is_empty() {
+        ctx.copy_text(taken);
+    }
+    false
+}
+
+/// Paste: the clipboard replaces the selection. `None` when this platform cannot read the
+/// clipboard here, which is when the caller falls back to the viewport's own request.
+fn paste(ctx: &egui::Context, state: &mut EditorState) -> Option<bool> {
+    #[cfg(target_os = "android")]
+    {
+        let text = crate::service::system::android::clipboard_get_text()?;
+        if text.is_empty() {
+            return Some(false);
+        }
+        let range = selection(ctx, state);
+        splice(ctx, state, range, &text);
+        Some(true)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (ctx, state);
+        None
+    }
 }
 
 /// The field's own undo history, stepped as its ⌘Z / ⇧⌘Z would: the text field feeds the history

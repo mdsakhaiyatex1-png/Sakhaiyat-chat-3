@@ -125,7 +125,7 @@ impl Default for DrawingPrefs {
     fn default() -> Self {
         Self {
             magnet: crate::model::MagnetMode::Off,
-            keep_drawing: true,
+            keep_drawing: false,
             group_tool: Tool::Brush,
             line_tool: Tool::TrendLine,
             note_tool: Tool::Text,
@@ -506,14 +506,14 @@ mod tests {
     }
 
     #[test]
-    fn the_strips_options_are_remembered_and_default_to_keep_drawing() {
+    fn the_strips_options_are_remembered_and_default_to_single_use() {
         let store = shared();
         let templates = DrawingTemplateStore::new(store.clone());
         assert_eq!(templates.prefs(), DrawingPrefs::default());
-        assert!(templates.prefs().keep_drawing);
+        assert!(!templates.prefs().keep_drawing);
         let chosen = DrawingPrefs {
             magnet: MagnetMode::Strong,
-            keep_drawing: false,
+            keep_drawing: true,
             group_tool: Tool::Curve,
             line_tool: Tool::SchiffPitchfork,
             note_tool: Tool::Pin,
@@ -538,7 +538,7 @@ mod tests {
                 PREFS_KEY,
                 &serde_json::json!({
                     "magnet": "a_future_mode",
-                    "keep_drawing": false,
+                    "keep_drawing": true,
                     "group_tool": "Arc",
                     "line_tool": "AToolFromTheFuture",
                     "note_tool": "Callout",
@@ -550,7 +550,7 @@ mod tests {
             .unwrap();
         let prefs = DrawingTemplateStore::new(store.clone()).prefs();
         assert_eq!(prefs.magnet, MagnetMode::Off, "the unknown mode falls back");
-        assert!(!prefs.keep_drawing, "what it can read is kept");
+        assert!(prefs.keep_drawing, "what it can read is kept");
         assert_eq!(prefs.group_tool, Tool::Arc);
         assert_eq!(
             prefs.line_tool,

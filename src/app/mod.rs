@@ -209,6 +209,8 @@ pub struct DegenViewApp {
     android_keyboard_shown: bool,
     #[cfg(target_os = "android")]
     android_pending_paste: Option<String>,
+    #[cfg(target_os = "android")]
+    android_last_focus: Option<egui::Id>,
 }
 
 impl DegenViewApp {
@@ -461,6 +463,7 @@ impl DegenViewApp {
             android_keyboard_shown: false,
             #[cfg(target_os = "android")]
             android_pending_paste: None,
+            android_last_focus: None,
         }
     }
 }
@@ -528,8 +531,18 @@ impl eframe::App for DegenViewApp {
     }
 
     #[cfg(target_os = "android")]
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crate::service::system::android::poll_text_input(raw_input);
+        // The keyboard's buffer belongs to whichever field had it: a field that just took the
+        // focus resyncs instead of hearing the old field's text as a commit.
+        let focused = ctx.memory(|memory| memory.focused());
+        if focused != self.android_last_focus {
+            self.android_last_focus = focused;
+            crate::service::system::android::resync_text_input(raw_input);
+        }
+        if crate::service::system::android::take_back_press() {
+            self.android_back(ctx, raw_input);
+        }
         if let Some(text) = self.android_pending_paste.take()
             && !text.is_empty()
         {
@@ -556,6 +569,44 @@ impl eframe::App for DegenViewApp {
             && !text.is_empty()
         {
             raw_input.events.push(egui::Event::Paste(text));
+        }
+    }
+
+    /// The system back button: close the top of the stack the way the header's ✕ does — a
+    /// dropdown first, then Settings, Alerts, the financials sheet — and with nothing of those
+    /// open, send Escape to whatever the charts hold (a menu, a draft, a tool in hand).
+    #[cfg(target_os = "android")]
+    fn android_back(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let settings_open = self
+            .settings_host
+            .lock()
+            .map(|host| host.is_open())
+            .unwrap_or(false);
+        if settings_open {
+            if let Ok(mut host) = self.settings_host.lock() {
+                host.set_open(false);
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if self.alerts.is_window_open() {
+            self.close_alerts_inline();
+            ctx.request_repaint();
+            return;
+        }
+        if self.financials.symbol_title().is_some() {
+            self.financials.close();
+            ctx.request_repaint();
+            return;
+        }
+        for pressed in [true, false] {
+            raw_input.events.push(egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
         }
     }
 
@@ -620,10 +671,13 @@ impl eframe::App for DegenViewApp {
                 self.show_main_window_inline(ui);
             }
 
-            if crate::ui::window::chrome::android_paste_chip(&ctx) {
-                self.android_pending_paste = crate::service::system::android::clipboard_get_text();
-                ctx.request_repaint();
-            }
+            let back_available = settings_open
+                || alerts_open
+                || self.financials.symbol_title().is_some()
+                || egui::Popup::is_any_open(&ctx)
+                || crate::ui::kit::popover::is_open(&ctx)
+                || ctx.memory(|memory| memory.top_modal_layer().is_some());
+            crate::service::system::android::note_back_available(back_available);
 
             self.tick_alerts();
             self.alerts.show_banner(&ctx, now_ms());

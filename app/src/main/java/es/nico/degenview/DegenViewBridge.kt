@@ -96,6 +96,9 @@ object DegenViewBridge {
     @JvmStatic
     external fun nativeStartAlertAgent()
 
+    // The system back button: whether the app had something to go back to.
+    external fun nativeBackPressed(): Boolean
+
     // -------------------------------------------------------------------------
     // Lifecycle setup
     // -------------------------------------------------------------------------

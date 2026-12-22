@@ -39,6 +39,21 @@ struct PendingPick {
 
 static FILE_PICKS: OnceLock<PendingPick> = OnceLock::new();
 
+/// The system back button: the press is remembered for the next frame, which closes what is
+/// open or lets the key through to the charts.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_nico_degenview_DegenViewBridge_nativeBackPressed<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> jboolean {
+    BACK_PRESSED.store(true, Ordering::Relaxed);
+    if BACK_AVAILABLE.load(Ordering::Relaxed) {
+        jni::sys::JNI_TRUE
+    } else {
+        jni::sys::JNI_FALSE
+    }
+}
+
 /// The activity's input handle: the soft keyboard's state is read from it once per frame.
 static ANDROID_APP: OnceLock<android_activity::AndroidApp> = OnceLock::new();
 
@@ -47,6 +62,13 @@ static IME_LAST: Mutex<String> = Mutex::new(String::new());
 
 /// Whether egui is holding a preedit from the keyboard's composition.
 static IME_COMPOSING: AtomicBool = AtomicBool::new(false);
+
+/// The system back button, pressed since the last frame that looked at it.
+static BACK_PRESSED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the frame before had something back could close; the JNI answer while the
+/// UI thread decides what to do with the press.
+static BACK_AVAILABLE: AtomicBool = AtomicBool::new(false);
 
 fn file_picks() -> &'static PendingPick {
     FILE_PICKS.get_or_init(|| PendingPick {
@@ -120,6 +142,36 @@ pub fn poll_text_input(raw_input: &mut egui::RawInput) {
             }
             ime_difference(raw_input, &mut last, &text);
         }
+    }
+}
+
+/// Takes the back button press for this frame, if one arrived.
+pub fn take_back_press() -> bool {
+    BACK_PRESSED.swap(false, Ordering::Relaxed)
+}
+
+/// What the last frame could go back to, read by the JNI thread when the button is pressed.
+pub fn note_back_available(available: bool) {
+    BACK_AVAILABLE.store(available, Ordering::Relaxed);
+}
+
+/// Forgets the keyboard's buffer when the focus moves to another field, so the new field
+/// never hears the old one's text as a commit (the "auto paste" of content it already had).
+pub fn resync_text_input(raw_input: &mut egui::RawInput) {
+    let Some(app) = ANDROID_APP.get() else {
+        return;
+    };
+    let text = app.text_input_state().text;
+    let mut last = IME_LAST.lock().unwrap_or_else(|error| error.into_inner());
+    last.clear();
+    last.push_str(&text);
+    if IME_COMPOSING.swap(false, Ordering::Relaxed) {
+        raw_input
+            .events
+            .push(egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: String::new(),
+                active_range_chars: None,
+            }));
     }
 }
 

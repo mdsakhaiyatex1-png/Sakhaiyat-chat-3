@@ -137,6 +137,25 @@ fn select_all_selects_every_character() {
 }
 
 #[test]
+fn cut_takes_the_selection_out_and_copy_leaves_the_text() {
+    let mut h = Harness::new(SCRIPT);
+    let (from, to) = (h.index(2, 0), h.index(2, 3));
+    h.place(from, to);
+    run(&mut h, EditAction::Copy);
+    assert_eq!(h.state.source, SCRIPT, "copy changes nothing");
+    let expected: String = SCRIPT
+        .chars()
+        .enumerate()
+        .filter(|(i, _)| *i < from || *i >= to)
+        .map(|(_, c)| c)
+        .collect();
+    run(&mut h, EditAction::Cut);
+    assert_eq!(h.state.source, expected, "the selection is gone");
+    assert_eq!(h.primary(), (from, from), "the caret sits where it was");
+    assert!(!h.state.source[from..].starts_with("len"));
+}
+
+#[test]
 fn find_opens_the_bar_with_the_selected_word_and_next_steps_through_matches() {
     let mut h = Harness::new(SCRIPT);
     let (from, to) = (h.index(2, 0), h.index(2, 3));

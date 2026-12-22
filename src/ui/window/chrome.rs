@@ -507,55 +507,6 @@ pub fn android_modal_header(ui: &mut Ui, title: &str) -> bool {
     back_pressed || close_clicked
 }
 
-/// Shows a compact floating Paste pill above the soft keyboard while a text field or editor has
-/// focus on Android, returning `true` when tapped.
-#[cfg(target_os = "android")]
-pub fn android_paste_chip(ctx: &egui::Context) -> bool {
-    if !ctx.egui_wants_keyboard_input() {
-        return false;
-    }
-    let mut clicked = false;
-    let safe_rect = ctx.content_rect();
-    egui::Area::new(Id::new("android_floating_paste"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(pos2(
-            (safe_rect.right() - 84.0).max(safe_rect.left() + 8.0),
-            (safe_rect.bottom() - 40.0).max(safe_rect.top() + 8.0),
-        ))
-        .show(ctx, |ui| {
-            let label = crate::ui::kit::galley(
-                ui,
-                tr!("Paste"),
-                crate::ui::kit::size::CAPTION,
-                crate::ui::kit::MEDIUM,
-                theme::text_primary(),
-                80.0,
-            );
-            let size = vec2((label.size().x + 22.0).max(64.0), 28.0);
-            let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-            let response = crate::ui::accessibility::label(response, tr!("Paste"));
-            ui.painter().rect(
-                rect,
-                14.0,
-                theme::chrome(),
-                Stroke::new(1.0, theme::separator()),
-                egui::StrokeKind::Inside,
-            );
-            ui.painter().galley(
-                pos2(
-                    rect.center().x - label.size().x / 2.0,
-                    rect.center().y - label.size().y / 2.0,
-                ),
-                label,
-                Color32::WHITE,
-            );
-            if response.clicked() {
-                clicked = true;
-            }
-        });
-    clicked
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
