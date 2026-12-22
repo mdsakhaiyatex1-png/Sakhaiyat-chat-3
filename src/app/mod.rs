@@ -463,6 +463,7 @@ impl DegenViewApp {
             android_keyboard_shown: false,
             #[cfg(target_os = "android")]
             android_pending_paste: None,
+            #[cfg(target_os = "android")]
             android_last_focus: None,
         }
     }

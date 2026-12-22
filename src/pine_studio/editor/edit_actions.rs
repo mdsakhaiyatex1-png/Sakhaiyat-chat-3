@@ -67,7 +67,7 @@ pub(super) fn run(ctx: &egui::Context, state: &mut EditorState, action: EditActi
         EditAction::Undo => changed = step_history(ctx, state, false),
         EditAction::Redo => changed = step_history(ctx, state, true),
         EditAction::Cut => changed = cut(ctx, state),
-        EditAction::Copy => copy(ctx, state),
+        EditAction::Copy => changed = copy(ctx, state),
         EditAction::Paste => match paste(ctx, state) {
             Some(edited) => changed = edited,
             None => clipboard(ctx, state, EditAction::Paste),
