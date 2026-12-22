@@ -33,6 +33,10 @@ ignore = [
     # Through rmcp and schemars (the MCP server's protocol and schema crates), never a direct
     # dependency. Reported unmaintained on 2026-11-17; follows the rmcp release that moves off it.
     { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, transitive through rmcp and schemars; follows rmcp" },
+    # The Exness signing path pulls curve25519-dalek (through ed25519-dalek). The AVX-512
+    # backend the advisory is about exists only behind nightly cfg flags; every build here is
+    # stable rustc and never enables it. Revisit when a patched 4.x ships.
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 backend: nightly-only cfg, never enabled; stable builds unaffected" },
 ]
 
 [sources]
