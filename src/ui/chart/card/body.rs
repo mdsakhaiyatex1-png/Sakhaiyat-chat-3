@@ -700,7 +700,13 @@ impl ChartCard {
             self.handle_range_pick(ui, response, painter, plot, time_of, view, replay);
             return;
         }
-        let Some(position) = response.hover_pos().filter(|point| plot.contains(*point)) else {
+        // A touch tap's hover is already gone on the release frame that carries the click; the
+        // interacted position still has where the finger was.
+        let Some(position) = response
+            .hover_pos()
+            .or_else(|| response.interact_pointer_pos())
+            .filter(|point| plot.contains(*point))
+        else {
             return;
         };
         let Some(index) = overlay::candle_at(

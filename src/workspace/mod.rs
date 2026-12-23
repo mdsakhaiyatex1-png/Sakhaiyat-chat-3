@@ -244,6 +244,20 @@ pub struct ChartWorkspace {
 }
 
 impl ChartWorkspace {
+    /// The system back button: a picker sheet up top closes first and says so, so the press
+    /// does not also fall through to the charts behind it.
+    pub fn back_pressed(&mut self) -> bool {
+        if self.indicator_picker.is_open() {
+            self.indicator_picker.close();
+            return true;
+        }
+        if self.symbol_picker.is_open() {
+            self.symbol_picker.close();
+            return true;
+        }
+        false
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new_for_watchlist(
         id: u64,

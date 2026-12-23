@@ -495,6 +495,18 @@ impl DegenViewApp {
             ctx.request_repaint();
             return;
         }
+        // A picker sheet takes the press before the key it would otherwise send: its own close
+        // does not depend on the modal noticing Escape past a popup or the keyboard.
+        let mut picker_closed = false;
+        self.tabs.each_chart(|workspace| {
+            if !picker_closed && workspace.back_pressed() {
+                picker_closed = true;
+            }
+        });
+        if picker_closed {
+            ctx.request_repaint();
+            return;
+        }
         for pressed in [true, false] {
             raw_input.events.push(egui::Event::Key {
                 key: egui::Key::Escape,

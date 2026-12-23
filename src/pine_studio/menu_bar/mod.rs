@@ -116,9 +116,33 @@ fn titles_and_menus(
     let after_titles = titles
         .last()
         .map_or(strip.left(), |(_, response)| response.rect.right());
+    // Save sits with the titles, right of Theme: the button the phone reaches for, without
+    // opening the File menu. A click on it keeps the keyboard the way a menu row's does.
+    let save_text = kit::galley(
+        ui,
+        tr!("Save"),
+        size::BODY,
+        kit::REGULAR,
+        theme::text_primary(),
+        f32::INFINITY,
+    );
+    let save_rect = Rect::from_min_size(
+        pos2(
+            after_titles + PADDING,
+            strip.center().y - BUTTON_HEIGHT / 2.0,
+        ),
+        vec2(save_text.size().x + 2.0 * PADDING, BUTTON_HEIGHT),
+    );
+    let editor_focused = ui
+        .ctx()
+        .memory(|memory| memory.focused() == Some(state.editor_id));
+    let save = ui.interact(save_rect, ui.id().with("pine-studio-save"), Sense::click());
+    let save = crate::ui::accessibility::label(save, tr!("Save"));
+    let save_clicked = save.clicked();
+    paint_save(ui, &save);
     state.problems.show(
         ui,
-        after_titles + PADDING,
+        save_rect.right() + PADDING,
         strip.right() - PADDING,
         strip.center().y,
     );
@@ -128,6 +152,9 @@ fn titles_and_menus(
     let mut kept = keep_keyboard(ui.ctx(), state.editor_id, up);
     let mut editor = Some(editor);
     let mut chosen = Vec::new();
+    if save_clicked {
+        chosen.push(Cmd::SaveChecked);
+    }
     for (menu, response) in &titles {
         if !wanted(ui.ctx(), response) {
             continue;
@@ -144,6 +171,9 @@ fn titles_and_menus(
         show_menu(ui, response, entries, &mut chosen);
     }
     kept.hand_back = kept.holding && !chosen.is_empty();
+    if save_clicked && editor_focused {
+        kept.hand_back = true;
+    }
     ui.ctx().data_mut(|data| data.insert_temp(kept_id(), kept));
     if up {
         // The menus have had Esc; the editor under them must not also act on it (close its find
@@ -259,6 +289,36 @@ fn paint_title(ui: &Ui, menu: Menu, response: &Response) {
     let text = kit::galley(
         ui,
         menu.title(),
+        size::BODY,
+        kit::REGULAR,
+        color,
+        f32::INFINITY,
+    );
+    let at = response.rect.center() - text.size() / 2.0;
+    ui.painter().galley(at, text, color);
+}
+
+/// The Save title: the strip's one plain command, painted flat like the menus beside it.
+fn paint_save(ui: &Ui, response: &Response) {
+    let tint = if response.is_pointer_button_down_on() {
+        0.16
+    } else if response.hovered() {
+        0.09
+    } else {
+        0.0
+    };
+    if tint > 0.0 {
+        ui.painter()
+            .rect_filled(response.rect, RADIUS, kit::primary(tint));
+    }
+    let color = if response.is_pointer_button_down_on() || response.hovered() {
+        theme::text_primary()
+    } else {
+        theme::text_secondary()
+    };
+    let text = kit::galley(
+        ui,
+        tr!("Save"),
         size::BODY,
         kit::REGULAR,
         color,

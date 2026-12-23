@@ -194,7 +194,20 @@ fn ime_difference(raw_input: &mut egui::RawInput, last: &mut String, text: &str)
         }
     } else if last.starts_with(text) {
         let removed = last[text.len()..].chars().count();
-        if removed > 0 && removed <= 64 {
+        if text.is_empty() {
+            // The keyboard cleared its whole buffer — the clear button after Select All. A
+            // Backspace takes the field's selection with it, whole; DeleteSurrounding would run
+            // from the caret Select All pins to the far edge, where nothing sits before it.
+            for pressed in [true, false] {
+                raw_input.events.push(egui::Event::Key {
+                    key: egui::Key::Backspace,
+                    physical_key: Some(egui::Key::Backspace),
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        } else if removed > 0 && removed <= 64 {
             raw_input
                 .events
                 .push(egui::Event::Ime(egui::ImeEvent::DeleteSurrounding {

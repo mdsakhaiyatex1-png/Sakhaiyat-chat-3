@@ -103,6 +103,7 @@ fn service(feed: &Arc<FakeFeed>, root: PathBuf) -> HistoryService {
         exness: exness::Client::new(feed.clone()),
         tails: Mutex::new(HashMap::new()),
         pause_ms: 0,
+        net_retry_at: AtomicI64::new(0),
     }
 }
 
@@ -303,6 +304,7 @@ fn the_exness_tail_corrects_the_newest_minutes_of_the_store() {
         exness: exness::Client::seeded(feed.clone(), exness::test_config()),
         tails: Mutex::new(HashMap::new()),
         pause_ms: 0,
+        net_retry_at: AtomicI64::new(0),
     };
     service
         .store

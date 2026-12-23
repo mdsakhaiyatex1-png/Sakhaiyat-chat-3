@@ -434,10 +434,14 @@ impl IndicatorPicker {
                 theme::text_primary(),
             );
         }
+        // The close button keeps its corner on both widths: with the keyboard over the footer's
+        // Done, this is the exit that is always on screen.
+        let close =
+            Rect::from_center_size(pos2(bar.right() - 24.0, bar.center().y), vec2(32.0, 32.0));
         let (field_left, field_right) = if narrow {
-            (bar.left() + 16.0, bar.right() - 16.0)
+            (bar.left() + 16.0, close.left() - 8.0)
         } else {
-            (bar.left() + SIDEBAR, bar.right() - 24.0)
+            (bar.left() + SIDEBAR, close.left() - 8.0)
         };
         let field = Rect::from_min_max(
             pos2(field_left, bar.top() + 12.0),
@@ -461,6 +465,50 @@ impl IndicatorPicker {
             response.request_focus();
         }
         *query_changed = before != self.query;
+        // The always-visible exit, in the header the keyboard never covers.
+        let close_response = ui.interact(
+            close,
+            ui.id().with("indicator_picker_close"),
+            egui::Sense::click(),
+        );
+        let close_response = crate::ui::accessibility::label(close_response, tr!("Close"));
+        if close_response.clicked() {
+            self.open = false;
+        }
+        let pressed = close_response.is_pointer_button_down_on();
+        let tint = if pressed {
+            0.16
+        } else if close_response.hovered() {
+            0.09
+        } else {
+            0.0
+        };
+        if tint > 0.0 {
+            ui.painter()
+                .rect_filled(close, 6.0, crate::ui::kit::primary(tint));
+        }
+        let color = if pressed || close_response.hovered() {
+            theme::text_primary()
+        } else {
+            theme::text_secondary()
+        };
+        let centre = close.center();
+        let half = 5.0;
+        let stroke = egui::Stroke::new(1.5, color);
+        ui.painter().line_segment(
+            [
+                pos2(centre.x - half, centre.y - half),
+                pos2(centre.x + half, centre.y + half),
+            ],
+            stroke,
+        );
+        ui.painter().line_segment(
+            [
+                pos2(centre.x + half, centre.y - half),
+                pos2(centre.x - half, centre.y + half),
+            ],
+            stroke,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]

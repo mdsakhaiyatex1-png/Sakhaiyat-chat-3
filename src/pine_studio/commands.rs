@@ -7,7 +7,7 @@ use crate::i18n::tr;
 use crate::model::editor_theme::ThemeSelection;
 use crate::model::pine::script::{ScriptId, ScriptType};
 use crate::pine::compiler;
-use crate::pine::syntax::token::Limits;
+use crate::pine::syntax::token::{DiagnosticSeverity, Limits};
 use crate::service::work_queue;
 use crate::store::scripts::hash_source;
 use crate::store::scripts::registry::LibraryRegistry;
@@ -35,6 +35,9 @@ pub(crate) enum Cmd {
     AddToChart(ScriptId),
     CreateAlert(ScriptId),
     Save,
+    /// The editor's Save button: a script with errors does not save, and opens the list of
+    /// what is wrong instead.
+    SaveChecked,
     /// An item of an Edit menu, run by the editor on its next frame.
     Edit(editor::EditAction),
     Reveal(crate::pine::syntax::token::Diagnostic),
@@ -140,6 +143,7 @@ impl PineStudio {
             }
             Cmd::CreateAlert(id) => self.open_alert_sheet(&id),
             Cmd::Save => self.save_open(),
+            Cmd::SaveChecked => self.save_checked(),
             Cmd::Edit(action) => {
                 self.edit_command(action);
                 // The editor runs it at the start of its next frame, which nothing else asks for.
@@ -313,6 +317,23 @@ impl PineStudio {
             }
             Some(Err(error)) => self.error = Some(error.to_string()),
         }
+    }
+
+    /// The editor's Save button: errors stop the save and open the list of them; a clean
+    /// script saves the way `Save` does.
+    pub(super) fn save_checked(&mut self) {
+        let has_errors = self.open.as_ref().is_some_and(|open| {
+            open.editor
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
+        });
+        if has_errors {
+            self.prefs.drawer_open = true;
+            self.prefs.drawer_tab = DrawerTab::Problems;
+            return;
+        }
+        self.save_open();
     }
 
     pub(crate) fn delete_script(&mut self, id: &str) {

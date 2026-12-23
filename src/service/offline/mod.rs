@@ -29,7 +29,7 @@ use degenview_market_core::market::quote::SourceQuote;
 use std::collections::BTreeMap;
 #[cfg(not(test))]
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -94,6 +94,10 @@ const MINUTE_MS: i64 = 60_000;
 
 /// How often the day still running may be refetched, and the Exness tail with it.
 const TAIL_AFTER_MS: i64 = 15_000;
+
+/// How long a failed network attempt keeps the next one waiting: an unreachable network costs
+/// one attempt per window instead of one per frame, so the store's days keep answering.
+const NETWORK_PAUSE_MS: i64 = 60_000;
 
 /// How far back the Exness overlay reaches: the store's minutes stand below it.
 const TAIL_OVERLAY_MS: i64 = 2 * 3_600_000;
@@ -169,6 +173,8 @@ pub struct HistoryService {
     tails: Mutex<std::collections::HashMap<String, Tail>>,
     /// The pause between datafeed requests; zero in a test.
     pause_ms: u64,
+    /// When the last network failure said to try again; zero means the network is clear.
+    net_retry_at: AtomicI64,
 }
 
 #[derive(Clone, Default)]
@@ -186,7 +192,24 @@ impl HistoryService {
             fetch,
             tails: Mutex::new(std::collections::HashMap::new()),
             pause_ms: PACE.as_millis() as u64,
+            net_retry_at: AtomicI64::new(0),
         }
+    }
+
+    /// The network failed this recently, so nothing asks it again until the pause is over.
+    fn network_paused(&self, now_ms: i64) -> bool {
+        now_ms < self.net_retry_at.load(Ordering::Relaxed)
+    }
+
+    /// The network did not answer: hold the next attempt for [`NETWORK_PAUSE_MS`].
+    fn network_failed(&self, now_ms: i64) {
+        self.net_retry_at
+            .store(now_ms + NETWORK_PAUSE_MS, Ordering::Relaxed);
+    }
+
+    /// The network answered: attempts may go at once again.
+    fn network_ok(&self) {
+        self.net_retry_at.store(0, Ordering::Relaxed);
     }
 
     /// The oldest timestamp the app will answer from: the year it keeps.
@@ -222,11 +245,23 @@ impl HistoryService {
         let mut rows = self.store.read_window(instrument.id, window_start, end)?;
         if live() {
             for day in self.store.missing_days(instrument.id, window_start, end) {
+                // One failed attempt per pause window: every frame asks for a page, and an
+                // unreachable network must cost one stall, not one per frame.
+                if self.network_paused(now_ms) {
+                    break;
+                }
                 match self.fetch_day(instrument, day, now_ms) {
-                    Ok(body) => rows.extend(datafeed::decode_day(&body, day)?),
+                    Ok(body) => {
+                        self.network_ok();
+                        rows.extend(datafeed::decode_day(&body, day)?);
+                    }
                     // A date before the instrument listed: the marker is written, no candles.
                     Err(FeedError::Missing) => {}
                     // The network will not answer: the store's days are the answer today.
+                    Err(FeedError::Network(_)) => {
+                        self.network_failed(now_ms);
+                        break;
+                    }
                     Err(_) => break,
                 }
                 self.pace();
@@ -315,12 +350,22 @@ impl HistoryService {
         if !due {
             return;
         }
+        // An unreachable network is not asked again until the pause is over: the refresh runs
+        // on the frame that draws the chart, and a dead network must not stall it.
+        if self.network_paused(now_ms) {
+            return;
+        }
         let mut tail = Tail {
             at: now_ms,
             exness: Vec::new(),
         };
         let today = now_ms.div_euclid(DAY_MS) * DAY_MS;
-        let _ = self.fetch_day(instrument, today, now_ms);
+        match self.fetch_day(instrument, today, now_ms) {
+            Ok(_) => self.network_ok(),
+            Err(FeedError::Network(_)) => self.network_failed(now_ms),
+            // An answer the host gave (or a day it does not have) is not an unreachable network.
+            Err(_) => {}
+        }
         if self.exness.config().is_some()
             && let Ok(candles) =
                 self.exness
