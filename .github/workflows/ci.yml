@@ -85,10 +85,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The shipped platform: the only one that compiles and tests the AppKit bridge.
-          - name: macos
-            os: macos-latest
-          # The coordinator/workspace model must keep building without it.
+          # The coordinator/workspace model. The macOS legs are out on this account: a
+          # private repo here gets no macOS runners, and the queue cancels them at fifteen
+          # minutes, which would fail every run.
           - name: linux
             os: ubuntu-latest
     steps:
@@ -133,33 +132,8 @@ jobs:
   # runner's architecture, and that the background alert agent still does not link Swift. A job of
   # its own, beside `test`, so the two builds run side by side instead of one after the other
   # (the feature recompiles the library, so they share nothing but the dependencies).
-  icloud:
-    name: Build icloud macos
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: icloud-macos
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Build with iCloud Sync
-        run: |
-          cargo build --locked --features icloud
-          ! otool -L target/debug/degenview-alert-agent | grep -q libswift
-          otool -L target/debug/degenview | grep -q libswiftCloudKit
-
-  # Formatting and Clippy, warnings as errors, on both desktop platforms the full suite runs on:
-  # code used only on one of them shows as dead on the other. `icloud` needs the Swift bridge and
-  # is left out; the `icloud` job builds it on macOS.
+  # Formatting and Clippy, warnings as errors. (The macOS legs and the `icloud` Swift job are
+  # out on this account: a private repo here gets no macOS runners, and the queue cancels them.)
   lint:
     name: Lint ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -168,8 +142,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macos
-            os: macos-latest
           - name: linux
             os: ubuntu-latest
     steps:
