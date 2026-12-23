@@ -62,7 +62,7 @@ static CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 /// The markets the Download page offers, as the datafeed lists them: the view asks here rather
 /// than naming the datafeed's own list.
 pub fn downloadable_markets() -> &'static [Instrument] {
-    degenview_market::dukascopy::INSTRUMENTS
+    &degenview_market::dukascopy::INSTRUMENTS
 }
 
 pub fn download_progress() -> Option<DownloadProgress> {
