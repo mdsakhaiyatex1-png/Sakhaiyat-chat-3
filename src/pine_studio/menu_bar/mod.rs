@@ -1,5 +1,6 @@
-//! The strip over the code editor: File, Edit, View and Theme, and the editor's problems at its
-//! right end. Every item of the studio's context menus is in one of the menus, with its shortcut, so
+//! The strip over the code editor: File, Edit, View and Theme, then the editor's Select All,
+//! Paste and Clear, and the editor's problems at its right end. Every item of the studio's
+//! context menus is in one of the menus, with its shortcut, so
 //! nothing is reachable only by right-clicking. It sits at the top of the editor column, left of
 //! the rail, and spans the code and the assistant and debugger panels under it.
 //!
@@ -22,6 +23,7 @@ mod view;
 mod tests;
 
 use super::commands::Cmd;
+use super::editor::EditAction;
 use super::editor::EditorMenuState;
 use super::editor::status::ProblemsChip;
 use crate::host::editor_theme::EditorThemeHost;
@@ -37,6 +39,8 @@ pub(super) use view::ViewState;
 /// The strip's height, its separator not counted.
 pub(super) const HEIGHT: f32 = 28.0;
 const BUTTON_HEIGHT: f32 = 22.0;
+/// Room kept at the right end of the first row for the problems chip.
+const CHIP_ROOM: f32 = 80.0;
 /// Room either side of a title's text, and before the first title.
 const PADDING: f32 = 10.0;
 const INSET: f32 = 6.0;
@@ -86,38 +90,111 @@ struct KeptKeyboard {
 
 /// Draws the strip at the top of `ui` and then leaves the rest of `ui` to what follows. What a
 /// menu's row chose is pushed to `cmds`. `editor` gives the editor's state, asked for only while
-/// the Edit menu is up.
+/// the Edit menu is up. The strip is one row while the titles, the editor's three buttons, Save
+/// and the problems chip fit; a narrow window gives the buttons a row of their own.
 pub(super) fn show(
     ui: &mut Ui,
     state: &MenuBarState,
     editor: impl FnOnce() -> EditorMenuState,
     cmds: &RefCell<Vec<Cmd>>,
 ) {
+    let two_rows = needed_width(ui) > ui.available_width();
     let chosen = egui::Panel::top("pine-studio-menu-bar")
-        .exact_size(HEIGHT)
+        .exact_size(if two_rows { HEIGHT * 2.0 } else { HEIGHT })
         .resizable(false)
         .frame(egui::Frame::new().fill(theme::chrome()))
-        .show(ui, |ui| titles_and_menus(ui, state, editor))
+        .show(ui, |ui| titles_and_menus(ui, state, editor, two_rows))
         .inner;
     cmds.borrow_mut().extend(chosen);
+}
+
+/// The strip's width as one row: the titles, the editor's three buttons, Save, and the room
+/// the problems chip keeps at the right end.
+fn needed_width(ui: &Ui) -> f32 {
+    let titles: f32 = Menu::ALL
+        .iter()
+        .map(|menu| label_width(ui, menu.title()))
+        .sum();
+    let buttons: f32 = editor_button_labels()
+        .iter()
+        .map(|label| label_width(ui, label))
+        .sum();
+    titles + buttons + label_width(ui, tr!("Save")) + PADDING + CHIP_ROOM
+}
+
+/// A strip label's full width, the room either side of its text included.
+fn label_width(ui: &Ui, label: &str) -> f32 {
+    kit::galley(
+        ui,
+        label,
+        size::BODY,
+        kit::REGULAR,
+        theme::text_primary(),
+        f32::INFINITY,
+    )
+    .size()
+    .x + 2.0 * PADDING
+}
+
+/// The strip's editor actions: the clipboard rows of the Edit menu, within reach without
+/// opening it. Clear takes everything out in one step, ready to be pasted back or undone.
+fn editor_button_labels() -> [&'static str; 3] {
+    [tr!("Select All"), tr!("Paste"), tr!("Clear")]
 }
 
 fn titles_and_menus(
     ui: &mut Ui,
     state: &MenuBarState,
     editor: impl FnOnce() -> EditorMenuState,
+    two_rows: bool,
 ) -> Vec<Cmd> {
-    let titles = place_titles(ui);
+    let strip = ui.max_rect();
+    // The titles and Save always take the first row; the editor's buttons join them while
+    // there is room and move to a row of their own when there is not.
+    let row_one = strip.top() + HEIGHT / 2.0;
+    let titles = place_titles(ui, row_one);
     switch_to_pointed_title(ui.ctx(), &titles);
     for (menu, response) in &titles {
         paint_title(ui, *menu, response);
     }
-    let strip = ui.max_rect();
     let after_titles = titles
         .last()
         .map_or(strip.left(), |(_, response)| response.rect.right());
+    let editor_focused = ui
+        .ctx()
+        .memory(|memory| memory.focused() == Some(state.editor_id));
+
+    // The three buttons: a click keeps the keyboard the way a menu row's does.
+    let labels = editor_button_labels();
+    let mut buttons_x = if two_rows {
+        strip.left() + INSET
+    } else {
+        after_titles + PADDING
+    };
+    let buttons_y = if two_rows {
+        strip.top() + HEIGHT + HEIGHT / 2.0
+    } else {
+        row_one
+    };
+    let mut pressed = [false; 3];
+    for (index, label) in labels.iter().enumerate() {
+        let rect = Rect::from_min_size(
+            pos2(buttons_x, buttons_y - BUTTON_HEIGHT / 2.0),
+            vec2(label_width(ui, label), BUTTON_HEIGHT),
+        );
+        buttons_x = rect.right();
+        let response = ui.interact(
+            rect,
+            ui.id().with(("pine-strip-action", index)),
+            Sense::click(),
+        );
+        let response = crate::ui::accessibility::label(response, label);
+        pressed[index] = response.clicked();
+        paint_action(ui, &response, label, true);
+    }
+
     // Save sits with the titles, right of Theme: the button the phone reaches for, without
-    // opening the File menu. A click on it keeps the keyboard the way a menu row's does.
+    // opening the File menu.
     let save_text = kit::galley(
         ui,
         tr!("Save"),
@@ -128,23 +205,24 @@ fn titles_and_menus(
     );
     let save_rect = Rect::from_min_size(
         pos2(
-            after_titles + PADDING,
-            strip.center().y - BUTTON_HEIGHT / 2.0,
+            if two_rows {
+                after_titles + PADDING
+            } else {
+                buttons_x
+            },
+            row_one - BUTTON_HEIGHT / 2.0,
         ),
         vec2(save_text.size().x + 2.0 * PADDING, BUTTON_HEIGHT),
     );
-    let editor_focused = ui
-        .ctx()
-        .memory(|memory| memory.focused() == Some(state.editor_id));
     let save = ui.interact(save_rect, ui.id().with("pine-studio-save"), Sense::click());
     let save = crate::ui::accessibility::label(save, tr!("Save"));
     let save_clicked = save.clicked();
-    paint_save(ui, &save);
+    paint_action(ui, &save, tr!("Save"), true);
     state.problems.show(
         ui,
         save_rect.right() + PADDING,
         strip.right() - PADDING,
-        strip.center().y,
+        row_one,
     );
     let up = titles
         .iter()
@@ -154,6 +232,16 @@ fn titles_and_menus(
     let mut chosen = Vec::new();
     if save_clicked {
         chosen.push(Cmd::SaveChecked);
+    }
+    let button_cmds: [Vec<Cmd>; 3] = [
+        vec![Cmd::Edit(EditAction::SelectAll)],
+        vec![Cmd::Edit(EditAction::Paste)],
+        vec![Cmd::Edit(EditAction::SelectAll), Cmd::Edit(EditAction::Cut)],
+    ];
+    for (commands, was) in button_cmds.into_iter().zip(pressed) {
+        if was {
+            chosen.extend(commands);
+        }
     }
     for (menu, response) in &titles {
         if !wanted(ui.ctx(), response) {
@@ -171,7 +259,7 @@ fn titles_and_menus(
         show_menu(ui, response, entries, &mut chosen);
     }
     kept.hand_back = kept.holding && !chosen.is_empty();
-    if save_clicked && editor_focused {
+    if (save_clicked || pressed.iter().any(|was| *was)) && editor_focused {
         kept.hand_back = true;
     }
     ui.ctx().data_mut(|data| data.insert_temp(kept_id(), kept));
@@ -205,10 +293,10 @@ fn keep_keyboard(ctx: &egui::Context, editor: Id, up: bool) -> KeptKeyboard {
     kept
 }
 
-/// The titles side by side from the strip's left edge.
-fn place_titles(ui: &mut Ui) -> Vec<(Menu, Response)> {
+/// The titles side by side from the strip's left edge, centred on `centre_y`.
+fn place_titles(ui: &mut Ui, centre_y: f32) -> Vec<(Menu, Response)> {
     let strip = ui.max_rect();
-    let top = strip.center().y - BUTTON_HEIGHT / 2.0;
+    let top = centre_y - BUTTON_HEIGHT / 2.0;
     let mut x = strip.left() + INSET;
     Menu::ALL
         .into_iter()
@@ -298,9 +386,12 @@ fn paint_title(ui: &Ui, menu: Menu, response: &Response) {
     ui.painter().galley(at, text, color);
 }
 
-/// The Save title: the strip's one plain command, painted flat like the menus beside it.
-fn paint_save(ui: &Ui, response: &Response) {
-    let tint = if response.is_pointer_button_down_on() {
+/// A flat strip button: nothing at rest, the bar's faint tint under the pointer and while it
+/// is held down, the label greyed out when there is nothing for it to do.
+fn paint_action(ui: &Ui, response: &Response, label: &str, enabled: bool) {
+    let tint = if !enabled {
+        0.0
+    } else if response.is_pointer_button_down_on() {
         0.16
     } else if response.hovered() {
         0.09
@@ -311,19 +402,14 @@ fn paint_save(ui: &Ui, response: &Response) {
         ui.painter()
             .rect_filled(response.rect, RADIUS, kit::primary(tint));
     }
-    let color = if response.is_pointer_button_down_on() || response.hovered() {
+    let color = if !enabled {
+        theme::text_tertiary()
+    } else if response.is_pointer_button_down_on() || response.hovered() {
         theme::text_primary()
     } else {
         theme::text_secondary()
     };
-    let text = kit::galley(
-        ui,
-        tr!("Save"),
-        size::BODY,
-        kit::REGULAR,
-        color,
-        f32::INFINITY,
-    );
+    let text = kit::galley(ui, label, size::BODY, kit::REGULAR, color, f32::INFINITY);
     let at = response.rect.center() - text.size() / 2.0;
     ui.painter().galley(at, text, color);
 }

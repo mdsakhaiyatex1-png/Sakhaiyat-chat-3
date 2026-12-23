@@ -483,11 +483,12 @@ fn the_rail_moves_and_hides_the_preview_chart_and_opens_the_panels_in_the_whole_
     click_window(&mut manager, &mut screen, row);
     assert_eq!(manager.prefs.chart_position, ChartPosition::Bottom);
 
-    assert!(manager.prefs.chart_visible);
-    click_window(&mut manager, &mut screen, button(4));
+    // The preview chart starts hidden; the rail's button shows and hides it.
     assert!(!manager.prefs.chart_visible);
     click_window(&mut manager, &mut screen, button(4));
     assert!(manager.prefs.chart_visible);
+    click_window(&mut manager, &mut screen, button(4));
+    assert!(!manager.prefs.chart_visible);
     let _ = std::fs::remove_dir_all(root);
 }
 

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -65,6 +66,21 @@ class MainActivity : GameActivity() {
         super.onResume()
         DegenViewBridge.attachActivity(this)
         ViewCompat.requestApplyInsets(window.decorView)
+    }
+
+    // GameActivity's native input queue eats KEYCODE_BACK before it can reach
+    // onBackPressed, so the press is taken at the door: the app goes back one step, or
+    // leaves when there is nothing left to close.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (!DegenViewBridge.nativeBackPressed()) {
+                    finish()
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     @Suppress("DEPRECATION")

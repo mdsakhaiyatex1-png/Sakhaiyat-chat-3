@@ -469,8 +469,9 @@ impl DegenViewApp {
     }
 
     /// The system back button: close the top of the stack the way the header's ✕ does — a
-    /// dropdown first, then Settings, Alerts, the financials sheet — and with nothing of those
-    /// open, send Escape to whatever the charts hold (a menu, a draft, a tool in hand).
+    /// dropdown first, then Settings, Alerts, the financials sheet, a picker, a dialog or a
+    /// tool in hand — and with nothing of those open, send Escape to whatever the charts
+    /// hold (a menu, a draft), then leave the app.
     #[cfg(target_os = "android")]
     fn android_back(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         let settings_open = self
@@ -497,13 +498,13 @@ impl DegenViewApp {
         }
         // A picker sheet takes the press before the key it would otherwise send: its own close
         // does not depend on the modal noticing Escape past a popup or the keyboard.
-        let mut picker_closed = false;
+        let mut workspace_closed = false;
         self.tabs.each_chart(|workspace| {
-            if !picker_closed && workspace.back_pressed() {
-                picker_closed = true;
+            if !workspace_closed && workspace.back_pressed() {
+                workspace_closed = true;
             }
         });
-        if picker_closed {
+        if workspace_closed {
             ctx.request_repaint();
             return;
         }
@@ -685,9 +686,16 @@ impl eframe::App for DegenViewApp {
                 self.show_main_window_inline(ui);
             }
 
+            let mut workspace_back = false;
+            self.tabs.each_chart(|workspace| {
+                if !workspace_back && workspace.can_go_back() {
+                    workspace_back = true;
+                }
+            });
             let back_available = settings_open
                 || alerts_open
                 || self.financials.symbol_title().is_some()
+                || workspace_back
                 || egui::Popup::is_any_open(&ctx)
                 || crate::ui::kit::popover::is_open(&ctx)
                 || ctx.memory(|memory| memory.top_modal_layer().is_some());

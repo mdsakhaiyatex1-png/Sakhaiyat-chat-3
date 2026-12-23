@@ -751,7 +751,12 @@ impl DrawingLayer {
         }
         if response.drag_stopped_by(primary) {
             self.cancelled_drag = false;
-            let at = pointer.map(|point| proj.clamp(point));
+            // A touch has no latest position by the time the finger lifts; the interaction
+            // still holds where it ended, which is where a released anchor belongs.
+            let at = response
+                .interact_pointer_pos()
+                .or(pointer)
+                .map(|point| proj.clamp(point));
             self.finish_drag(at, modifiers, frame, proj);
         }
         if response.clicked()

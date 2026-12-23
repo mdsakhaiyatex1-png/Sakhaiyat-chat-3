@@ -329,6 +329,9 @@ impl PineStudio {
                 .any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error)
         });
         if has_errors {
+            // The drawer sits beside the preview chart: the column has to be there for the
+            // list of what is wrong to be seen.
+            self.prefs.chart_visible = true;
             self.prefs.drawer_open = true;
             self.prefs.drawer_tab = DrawerTab::Problems;
             return;

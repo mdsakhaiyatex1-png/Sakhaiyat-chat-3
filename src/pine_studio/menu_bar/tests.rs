@@ -791,10 +791,15 @@ impl Strip {
                     for menu in Menu::ALL {
                         popups.push((menu, title_id(ui, menu).with("popup")));
                     }
-                    chosen = titles_and_menus(ui, state, || {
-                        asked.set(asked.get() + 1);
-                        editor.clone()
-                    });
+                    chosen = titles_and_menus(
+                        ui,
+                        state,
+                        || {
+                            asked.set(asked.get() + 1);
+                            editor.clone()
+                        },
+                        false,
+                    );
                 });
             // A field of the editor's id under the strip, which lets go of the keyboard when a
             // click lands elsewhere, as the editor's does.

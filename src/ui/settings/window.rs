@@ -428,10 +428,12 @@ pub fn show(
     input: &SettingsInput,
 ) -> Vec<SettingsAction> {
     let mut actions = Vec::new();
-    let full = ui.ctx().content_rect();
+    // The window's background covers the whole screen; the pages lay out in the space the
+    // caller's ui holds — below the Close bar on Android, which the pages used to paint over.
     ui.ctx()
         .layer_painter(egui::LayerId::background())
-        .rect_filled(full, 0.0, kit::window());
+        .rect_filled(ui.ctx().content_rect(), 0.0, kit::window());
+    let full = ui.max_rect();
 
     let content = if cfg!(target_os = "android") && full.width() < 560.0 {
         let nav_height = 44.0;

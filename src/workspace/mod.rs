@@ -7,7 +7,7 @@ use crate::model::chart::sync::SyncHub;
 use crate::model::tab::link::LinkColor;
 use crate::model::tab::title::{MAX_CUSTOM_TITLE_CHARS, TabChart};
 use crate::model::watchlist::WatchlistInstrument;
-use crate::model::{BuiltIn, ChartColumn, ChartSyncSettings, Drawing, DrawingCommand};
+use crate::model::{BuiltIn, ChartColumn, ChartSyncSettings, Drawing, DrawingCommand, Tool};
 use crate::service::live::LiveFeed;
 use crate::service::watchlist_quotes::{WatchlistQuoteBook, WatchlistQuoteCoordinator};
 use crate::store::SharedStore;
@@ -245,7 +245,9 @@ pub struct ChartWorkspace {
 
 impl ChartWorkspace {
     /// The system back button: a picker sheet up top closes first and says so, so the press
-    /// does not also fall through to the charts behind it. Only the phone has that button.
+    /// does not also fall through to the charts behind it. Then a drawing's dialog, then
+    /// whatever holds the pointer — the same steps, one per press, as the header's ✕. Only
+    /// the phone has that button.
     #[cfg(target_os = "android")]
     pub fn back_pressed(&mut self) -> bool {
         if self.indicator_picker.is_open() {
@@ -256,7 +258,32 @@ impl ChartWorkspace {
             self.symbol_picker.close();
             return true;
         }
+        if self.tools.properties.is_some() {
+            self.tools.properties = None;
+            return true;
+        }
+        if self.tools.confirm_remove.is_some() {
+            self.tools.confirm_remove = None;
+            return true;
+        }
+        if self.tools.zoom_armed || self.tools.active != Tool::Cursor {
+            self.tools.put_down();
+            return true;
+        }
         false
+    }
+
+    /// Whether [`Self::back_pressed`] would close something — the same layers, without
+    /// touching them, so the phone knows a press has somewhere to go before it decides the
+    /// back button should leave the app instead.
+    #[cfg(target_os = "android")]
+    pub fn can_go_back(&self) -> bool {
+        self.indicator_picker.is_open()
+            || self.symbol_picker.is_open()
+            || self.tools.properties.is_some()
+            || self.tools.confirm_remove.is_some()
+            || self.tools.zoom_armed
+            || self.tools.active != Tool::Cursor
     }
 
     #[allow(clippy::too_many_arguments)]

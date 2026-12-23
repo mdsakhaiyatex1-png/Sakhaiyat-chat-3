@@ -43,6 +43,10 @@ pub enum DrawerTab {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LayoutPrefs {
+    /// The preview chart beside the editor. Under its own key: the rows saved before it
+    /// hid by default still said `chartVisible`, and opening a script now gives the
+    /// editor the whole page.
+    #[serde(rename = "previewChartVisible")]
     pub chart_visible: bool,
     pub chart_position: ChartPosition,
     pub chart_width: f32,
@@ -68,7 +72,7 @@ pub struct LayoutPrefs {
 impl Default for LayoutPrefs {
     fn default() -> Self {
         Self {
-            chart_visible: true,
+            chart_visible: false,
             chart_position: ChartPosition::Left,
             chart_width: 0.0,
             chart_height: 0.0,
