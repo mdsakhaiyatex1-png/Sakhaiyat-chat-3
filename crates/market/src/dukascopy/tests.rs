@@ -2,8 +2,8 @@
 //! and quotes go through the history port.
 
 use super::Dukascopy;
-use crate::error::{ErrorKind, ProviderError};
-use crate::ports::fakes::{FakeHistory, Rig};
+use crate::error::ErrorKind;
+use crate::ports::fakes::Rig;
 use crate::venue::Venue;
 use crate::venue::candles::{CandleRequest, CandleSource, Span, TAIL_LIMIT};
 use crate::venue::quotes::{QuoteRequest, QuoteSource};
