@@ -424,21 +424,122 @@ exness_access_point=
     Ok(path)
 }
 
-/// The keys baked into this build. A phone has no easy way to write the `api` file by hand, so
-/// the first run writes one that already holds them; the account and gateway lines stay empty
-/// for the Settings page to report until they are filled in.
-#[cfg(target_os = "android")]
+/// The credentials baked into this build. A phone has no easy way to write the `api` file by
+/// hand, so the first run writes one that already holds all four values; an older file with
+/// empty lines is completed in place.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod baked {
     pub(super) const API_KEY: &str =
         "exnsk-14390a2ea7e15dae0c5144b997810e76f0bebf9e5303990862f22dbe5307a955";
     pub(super) const SECRET_KEY: &str = "57a2974c8bb0064419b7b71250cbabd0eee3fed2304ad32d1e356d5e5d18ad3724032887ad2904ff3c8c463c4641e488dab4a271cfbdeb5b0d2bf4cd03387f09";
+    /// The trading account the key is linked to — the Personal Area's API page shows it
+    /// beside the key.
+    pub(super) const ACCOUNT_ID: &str = "31000297241";
+    /// The gateway from the API page's DNS widget. The account's own access point rotates
+    /// per account, so it is discovered from this on first use and never baked.
+    pub(super) const GATEWAY: &str = "https://api.exness.com";
 }
 
-/// Writes this build's `api` file once, when the app finds none — the first run of a phone
-/// install, before anything asks for the keys.
+/// The whole `api` file this build writes where none exists yet.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn baked_file_content() -> String {
+    format!(
+        "# Exness API — written by this build on first run. Keep it private.\n\
+         exness_api_key={}\n\
+         exness_secret_key={}\n\
+         exness_account_id={}\n\
+         # The gateway hands this account's access point out on first use.\n\
+         exness_gateway_url={}\n",
+        baked::API_KEY,
+        baked::SECRET_KEY,
+        baked::ACCOUNT_ID,
+        baked::GATEWAY,
+    )
+}
+
+/// The same file with every still-empty credential line filled from this build: an install
+/// seeded by an earlier build holds the keys alone, and an access-point line left empty would
+/// stop `parse` before the gateway could be asked — so an empty fixed point becomes the
+/// gateway line itself, and one that would shadow a real base set elsewhere is dropped.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn fill_baked(text: &str) -> String {
+    let keeps_base = text.lines().any(|line| {
+        let (key, value) = line.split_once('=').unwrap_or(("", ""));
+        let key = key.trim();
+        (key == "exness_access_point" || key == "exness_gateway_url")
+            && !value.trim().is_empty()
+    });
+    let (mut has_account, mut has_base) = (false, false);
+    let mut filled = String::with_capacity(text.len() + 160);
+    for line in text.lines() {
+        let (key, value) = line.split_once('=').unwrap_or(("", ""));
+        let key = key.trim();
+        let value = value.trim();
+        let mut drop_line = false;
+        let replacement = match (key, value.is_empty()) {
+            ("exness_api_key", true) => Some(format!("exness_api_key={}", baked::API_KEY)),
+            ("exness_secret_key", true) => Some(format!("exness_secret_key={}", baked::SECRET_KEY)),
+            ("exness_account_id", true) => {
+                has_account = true;
+                Some(format!("exness_account_id={}", baked::ACCOUNT_ID))
+            }
+            ("exness_account_id", false) => {
+                has_account = true;
+                None
+            }
+            // A real base is set elsewhere; an empty line would shadow it in `parse`.
+            ("exness_access_point", true) if keeps_base => {
+                drop_line = true;
+                None
+            }
+            ("exness_access_point", true) => {
+                has_base = true;
+                Some(format!("exness_gateway_url={}", baked::GATEWAY))
+            }
+            ("exness_gateway_url", true) if keeps_base => {
+                drop_line = true;
+                None
+            }
+            ("exness_gateway_url", true) => {
+                has_base = true;
+                Some(format!("exness_gateway_url={}", baked::GATEWAY))
+            }
+            ("exness_access_point", false) | ("exness_gateway_url", false) => {
+                has_base = true;
+                None
+            }
+            _ => None,
+        };
+        if drop_line {
+            continue;
+        }
+        match replacement {
+            Some(replacement) => filled.push_str(&replacement),
+            None => filled.push_str(line),
+        }
+        filled.push('\n');
+    }
+    if !has_account {
+        filled.push_str(&format!("exness_account_id={}\n", baked::ACCOUNT_ID));
+    }
+    if !has_base {
+        filled.push_str(&format!("exness_gateway_url={}\n", baked::GATEWAY));
+    }
+    filled
+}
+
+/// Writes this build's `api` file where the app finds none, and completes the empty lines of
+/// one it does find — an install seeded by an earlier build gains the account and gateway the
+/// same way a fresh one gets them.
 #[cfg(target_os = "android")]
 pub(super) fn seed_baked_file() {
-    if find().is_some() {
+    if let Some(found) = find() {
+        if let Ok(text) = std::fs::read_to_string(&found) {
+            let filled = fill_baked(&text);
+            if filled != text {
+                let _ = std::fs::write(&found, filled);
+            }
+        }
         return;
     }
     let Some(dir) = crate::paths::data_dir() else {
@@ -448,23 +549,58 @@ pub(super) fn seed_baked_file() {
     if path.exists() {
         return;
     }
-    let content = format!(
-        "# Exness API — written by this build on first run. Keep it private.\n\
-         exness_api_key={}\n\
-         exness_secret_key={}\n\
-         # The account and the access point complete the file; until they are set the\n\
-         # live tail waits and everything else runs.\n\
-         exness_account_id=\n\
-         exness_access_point=\n",
-        baked::API_KEY,
-        baked::SECRET_KEY,
-    );
-    let _ = std::fs::write(path, content);
+    let _ = std::fs::write(path, baked_file_content());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_baked_file_is_complete_and_discovers_through_the_gateway() {
+        let config = parse(&baked_file_content()).expect("the baked file reads");
+        assert_eq!(config.account_id, baked::ACCOUNT_ID);
+        assert!(
+            matches!(config.base, Base::Gateway(gateway) if gateway == baked::GATEWAY),
+            "the baked base is the gateway: a fixed access point rotates per account"
+        );
+    }
+
+    #[test]
+    fn an_older_seeded_file_gains_the_account_and_gateway_and_reads_complete() {
+        let older = "\
+# Exness API — written by this build on first run. Keep it private.
+exness_api_key=exnsk-abc
+exness_secret_key=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+# The account and the access point complete the file; until they are set the
+# live tail waits and everything else runs.
+exness_account_id=
+exness_access_point=
+";
+        let filled = fill_baked(older);
+        let config = parse(&filled).expect("the completed file reads");
+        assert_eq!(config.account_id, baked::ACCOUNT_ID);
+        assert!(matches!(config.base, Base::Gateway(gateway) if gateway == baked::GATEWAY));
+        assert_eq!(fill_baked(&filled), filled, "a completed file is left alone");
+    }
+
+    #[test]
+    fn a_file_with_its_own_values_is_not_rewritten() {
+        let own = "\
+exness_api_key=my-key
+exness_secret_key=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+exness_account_id=77
+exness_access_point=https://fixed.example
+";
+        assert_eq!(fill_baked(own), own);
+
+        // An empty access point would shadow the gateway set beside it: it is dropped.
+        let shadowed = "exness_api_key=k\nexness_secret_key=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\nexness_account_id=7\nexness_access_point=\nexness_gateway_url=https://gw.example\n";
+        let filled = fill_baked(shadowed);
+        assert!(!filled.contains("exness_access_point="), "the empty line is gone");
+        let config = parse(&filled).expect("the file reads");
+        assert!(matches!(config.base, Base::Gateway(gateway) if gateway == "https://gw.example"));
+    }
 
     #[test]
     fn the_file_is_read_into_keys_and_where_to_send_them() {
