@@ -177,7 +177,7 @@ fn titles_and_menus(
         row_one
     };
     let mut pressed = [false; 3];
-    for (index, label) in labels.iter().enumerate() {
+    for (index, &label) in labels.iter().enumerate() {
         let rect = Rect::from_min_size(
             pos2(buttons_x, buttons_y - BUTTON_HEIGHT / 2.0),
             vec2(label_width(ui, label), BUTTON_HEIGHT),
