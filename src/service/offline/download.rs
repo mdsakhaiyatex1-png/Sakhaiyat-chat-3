@@ -203,9 +203,11 @@ mod tests {
     #[test]
     fn days_already_held_are_not_fetched_again() {
         let (store, root) = temp_store("resume");
-        store
-            .write_day("XAUUSD", DAY, datafeed::EMPTY_DAY)
-            .expect("written");
+        for back in 0..365 {
+            store
+                .write_day("XAUUSD", DAY - back * 86_400_000, datafeed::EMPTY_DAY)
+                .expect("written");
+        }
         let feed = Arc::new(FakeFeed::default());
         let fetch: Arc<dyn Fetch> = feed.clone();
         let cancel = Arc::new(AtomicBool::new(false));

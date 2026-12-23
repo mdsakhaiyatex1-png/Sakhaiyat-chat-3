@@ -217,12 +217,15 @@ impl CacheStore for MemoryCache {
     }
 }
 
+/// A page a venue was asked for: `(symbol, base, limit, before)`.
+type Ask = (String, Timeframe, usize, Option<i64>);
+
 /// Candles and quotes a venue's history port answers with, and the pages it was asked for.
 #[derive(Default)]
 pub struct FakeHistory {
     candles: Mutex<HashMap<String, Vec<Kline>>>,
     quotes: Mutex<HashMap<String, SourceQuote>>,
-    asked: Mutex<Vec<(String, Timeframe, usize, Option<i64>)>>,
+    asked: Mutex<Vec<Ask>>,
     fail: Mutex<Option<(DataSource, ErrorKind)>>,
 }
 
@@ -237,7 +240,7 @@ impl FakeHistory {
     }
 
     /// Every page the venue asked for, as `(symbol, base, limit, before)`.
-    pub fn asked(&self) -> Vec<(String, Timeframe, usize, Option<i64>)> {
+    pub fn asked(&self) -> Vec<Ask> {
         lock(&self.asked).clone()
     }
 

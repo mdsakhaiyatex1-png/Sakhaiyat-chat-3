@@ -74,13 +74,26 @@ const DAY: i64 = 1_749_081_600_000; // 2025-06-05, a Thursday
 
 /// The tests share one live switch: they set it directly (never through the file the running
 /// app remembers it by) and put it back afterwards.
-fn live_guard() -> MutexGuard<'static, ()> {
+/// The lock every test that touches live takes, with live **off** for as long as it is held:
+/// `live` defaults to on, so a test that does not say otherwise would race the ones that read the
+/// store alone. The value the app had goes back when the guard drops.
+fn live_guard() -> LiveOff {
     static GUARD: Mutex<()> = Mutex::new(());
     let guard = GUARD
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     LIVE_STARTED.call_once(|| {});
-    guard
+    let previous = LIVE.load(Ordering::Relaxed);
+    LIVE.store(false, Ordering::Relaxed);
+    LiveOff(guard, previous)
+}
+
+struct LiveOff(MutexGuard<'static, ()>, bool);
+
+impl Drop for LiveOff {
+    fn drop(&mut self) {
+        LIVE.store(self.1, Ordering::Relaxed);
+    }
 }
 
 fn service(feed: &Arc<FakeFeed>, root: PathBuf) -> HistoryService {
@@ -222,8 +235,10 @@ fn a_short_page_keeps_the_newest_candles_oldest_first() {
             .write_day("EURUSD", day, &day_body(day))
             .expect("written");
     }
+    // A page's window is minutes wide; two days of minutes reads the two day files, one
+    // candle each here.
     let rows = service
-        .page("EURUSD", 2, DAY + 3 * 3_600_000, None)
+        .page("EURUSD", 2 * 1_440, DAY + 3 * 3_600_000, None)
         .expect("two");
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].open_time, DAY - DAY_MS);
@@ -275,6 +290,8 @@ fn the_day_running_is_refreshed_once_per_window_of_time() {
 #[test]
 fn the_exness_tail_corrects_the_newest_minutes_of_the_store() {
     let _guard = live_guard();
+    // The tail is a live overlay: this test is the one that wants live on under the guard.
+    LIVE.store(true, Ordering::Relaxed);
     let root = temp_root("exness");
     let feed = Arc::new(FakeFeed::default());
     let service = HistoryService {

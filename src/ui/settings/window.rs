@@ -733,7 +733,7 @@ fn ask_to_restart(
 
 /// The rows of icon-and-title sections: flat, the selected one lightly filled.
 /// From one sidebar row's top to the next: every section fits the smallest window.
-pub(super) const SIDEBAR_ROW: f32 = 29.0;
+pub(super) const SIDEBAR_ROW: f32 = 27.0;
 pub(super) const SIDEBAR_TOP: f32 = 10.0;
 
 fn horizontal_section_strip(ui: &mut egui::Ui, state: &mut SettingsState) {

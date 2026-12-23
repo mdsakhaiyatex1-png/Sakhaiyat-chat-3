@@ -21893,3 +21893,141 @@ msgstr "Las cifras de la SEC aún no incluyen el {form} presentado el {date}."
 #: src/ui/fundamentals/message.rs
 msgid "The SEC's figures reach {reached}. The {form} filed {date} is not in them yet."
 msgstr "Las cifras de la SEC llegan hasta el {reached}. Aún no incluyen el {form} presentado el {date}."
+
+#: src/ui/settings/offline.rs
+msgid "A year of minute data per market. Every timeframe on the chart is folded out of these minutes."
+msgstr "Un año de datos de minuto por mercado. Cada marco del gráfico se pliega a partir de estos minutos."
+
+#: src/ui/settings/offline.rs
+msgid "Checking for the api file…"
+msgstr "Comprobando si existe el archivo api…"
+
+#: src/ui/settings/offline.rs
+msgid "Choose at least one market above."
+msgstr "Elige al menos un mercado arriba."
+
+#: src/host/settings/mod.rs
+msgid "Could not write the api file: {error}"
+msgstr "No se pudo escribir el archivo api: {error}"
+
+#: src/ui/settings/offline.rs
+msgid "Create api file"
+msgstr "Crear archivo api"
+
+#: src/ui/settings/offline.rs
+msgid "Download"
+msgstr "Descargar"
+
+#: src/ui/workspace/tool_sidebar.rs
+msgid "Download market data"
+msgstr "Descargar datos de mercado"
+
+#: src/ui/settings/offline.rs
+msgid "Downloaded {days} days."
+msgstr "{days} días descargados."
+
+#: src/ui/settings/offline.rs
+msgid "Downloaded {days} days; {count} day failed."
+msgid_plural "Downloaded {days} days; {count} days failed."
+msgstr[0] "{days} días descargados; {count} día falló."
+msgstr[1] "{days} días descargados; {count} días fallaron."
+
+#: src/service/offline/exness.rs src/ui/settings/offline.rs
+msgid "Exness API"
+msgstr "API de Exness"
+
+#: src/ui/settings/offline.rs
+msgid "Exness API key"
+msgstr "Clave API de Exness"
+
+#: src/ui/settings/offline.rs
+msgid "Exness access point"
+msgstr "Punto de acceso de Exness"
+
+#: src/ui/settings/offline.rs
+msgid "Exness account id"
+msgstr "ID de cuenta de Exness"
+
+#: src/ui/settings/offline.rs
+msgid "Fills the chosen markets back one year, and prunes the oldest data out as new days arrive."
+msgstr "Rellena los mercados elegidos un año atrás y elimina los datos más antiguos a medida que llegan días nuevos."
+
+#: src/ui/settings/window.rs
+msgid "Keep a year of market data on this computer, and choose when DegenView runs live."
+msgstr "Guarda un año de datos de mercado en este ordenador y elige cuándo DegenView funciona en vivo."
+
+#: src/ui/settings/offline.rs
+msgid "Keys found. The live tail is ready."
+msgstr "Claves encontradas. La cola en vivo está lista."
+
+#: src/ui/settings/offline.rs
+msgid "Live data"
+msgstr "Datos en vivo"
+
+#: src/ui/settings/offline.rs
+msgid "Markets to download"
+msgstr "Mercados para descargar"
+
+#: src/ui/settings/offline.rs
+msgid "No api file found."
+msgstr "No se encontró el archivo api."
+
+#: src/ui/settings/offline.rs
+msgid "Not set: {field}"
+msgstr "Sin definir: {field}"
+
+#: src/ui/settings/offline.rs
+msgid "Nothing downloaded yet."
+msgstr "Todavía no se ha descargado nada."
+
+#: src/ui/settings/offline.rs
+msgid "Off keeps DegenView on the data saved on this computer — charts, indicators and alerts keep working, and nothing is requested over the network."
+msgstr "Desactivado mantiene DegenView en los datos guardados en este ordenador: gráficos, indicadores y alertas siguen funcionando, y no se pide nada por la red."
+
+#: src/ui/settings/offline.rs
+msgid "Off: only data saved on this computer is shown."
+msgstr "Desactivado: solo se muestran los datos guardados en este ordenador."
+
+#: src/ui/settings/offline.rs
+msgid "Offline"
+msgstr "Sin conexión"
+
+#: src/ui/workspace/tool_sidebar.rs
+msgid "Offline & Downloads"
+msgstr "Sin conexión y descargas"
+
+#: src/ui/settings/offline.rs
+msgid "On: charts fill from the network as things happen."
+msgstr "Activado: los gráficos se llenan con la red a medida que ocurren las cosas."
+
+#: src/ui/settings/offline.rs
+msgid "Stopped after {days} days."
+msgstr "Detenido después de {days} días."
+
+#: src/ui/settings/offline.rs
+msgid "The api file could not be read."
+msgstr "No se pudo leer el archivo api."
+
+#: src/ui/settings/offline.rs
+msgid "The api file is not complete yet."
+msgstr "El archivo api aún no está completo."
+
+#: src/ui/settings/offline.rs
+msgid "The keys stay in this file on your computer. They are never copied into the app's settings or sent anywhere but Exness."
+msgstr "Las claves permanecen en este archivo de tu ordenador. Nunca se copian en la configuración de la app ni se envían a ningún sitio salvo a Exness."
+
+#: src/ui/settings/offline.rs
+msgid "The newest minutes come from your Exness account, signed with the keys in the api file."
+msgstr "Los minutos más recientes provienen de tu cuenta de Exness, firmados con las claves del archivo api."
+
+#: src/ui/settings/offline.rs
+msgid "Writes a blank file with places for your Exness API key, secret key and account."
+msgstr "Escribe un archivo vacío con campos para tu clave API de Exness, clave secreta y cuenta."
+
+#: src/host/settings/mod.rs
+msgid "Wrote {path}"
+msgstr "Se escribió {path}"
+
+#: src/ui/settings/offline.rs
+msgid "{symbol}: {done} of {total} days"
+msgstr "{symbol}: {done} de {total} días"

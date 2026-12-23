@@ -132,8 +132,8 @@ impl SymbolSearch for Dukascopy {
 
 /// The instrument an id names, or nothing when the id is not one the venue serves.
 pub fn instrument_of(id: &str) -> Result<&'static Instrument, ProviderError> {
-    Ok(INSTRUMENTS
+    INSTRUMENTS
         .iter()
         .find(|instrument| instrument.id.eq_ignore_ascii_case(id))
-        .ok_or_else(|| ProviderError::new(DataSource::Dukascopy, ErrorKind::UnknownSymbol))?)
+        .ok_or_else(|| ProviderError::new(DataSource::Dukascopy, ErrorKind::UnknownSymbol))
 }

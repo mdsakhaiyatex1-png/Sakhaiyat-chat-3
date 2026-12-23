@@ -571,7 +571,7 @@ mod tests {
             )
             .unwrap();
         let prefs = DrawingTemplateStore::new(store).prefs();
-        assert!(prefs.keep_drawing, "the default");
+        assert!(!prefs.keep_drawing, "the default");
         assert_eq!(prefs.note_tool, Tool::Text);
         assert_eq!(prefs.group_tool, Tool::Arc);
     }

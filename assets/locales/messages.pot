@@ -23398,3 +23398,141 @@ msgstr ""
 msgctxt "window button"
 msgid "Minimize"
 msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "A year of minute data per market. Every timeframe on the chart is folded out of these minutes."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Checking for the api file…"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Choose at least one market above."
+msgstr ""
+
+#: src/host/settings/mod.rs
+msgid "Could not write the api file: {error}"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Create api file"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Download"
+msgstr ""
+
+#: src/ui/workspace/tool_sidebar.rs
+msgid "Download market data"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Downloaded {days} days."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Downloaded {days} days; {count} day failed."
+msgid_plural "Downloaded {days} days; {count} days failed."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/service/offline/exness.rs src/ui/settings/offline.rs
+msgid "Exness API"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Exness API key"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Exness access point"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Exness account id"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Fills the chosen markets back one year, and prunes the oldest data out as new days arrive."
+msgstr ""
+
+#: src/ui/settings/window.rs
+msgid "Keep a year of market data on this computer, and choose when DegenView runs live."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Keys found. The live tail is ready."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Live data"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Markets to download"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "No api file found."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Not set: {field}"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Nothing downloaded yet."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Off keeps DegenView on the data saved on this computer — charts, indicators and alerts keep working, and nothing is requested over the network."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Off: only data saved on this computer is shown."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Offline"
+msgstr ""
+
+#: src/ui/workspace/tool_sidebar.rs
+msgid "Offline & Downloads"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "On: charts fill from the network as things happen."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Stopped after {days} days."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "The api file could not be read."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "The api file is not complete yet."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "The keys stay in this file on your computer. They are never copied into the app's settings or sent anywhere but Exness."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "The newest minutes come from your Exness account, signed with the keys in the api file."
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "Writes a blank file with places for your Exness API key, secret key and account."
+msgstr ""
+
+#: src/host/settings/mod.rs
+msgid "Wrote {path}"
+msgstr ""
+
+#: src/ui/settings/offline.rs
+msgid "{symbol}: {done} of {total} days"
+msgstr ""

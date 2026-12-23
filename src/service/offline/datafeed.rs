@@ -255,8 +255,9 @@ mod tests {
         assert_eq!(candles[0].open, 1.14209);
         // The second candle steps one shift and one unit of price from the first.
         assert_eq!(candles[1].open_time, day_ms + 60_000);
-        assert_eq!(candles[1].open, 1.14210);
-        assert_eq!(candles[1].close, 1.14213);
+        // The step is a f64 addition of the multiplier, and these are its exact results.
+        assert_eq!(candles[1].open, 1.14209 + 1.0e-5);
+        assert_eq!(candles[1].close, 1.14210 + 3.0e-5);
         assert_eq!(candles[1].close_time, day_ms + 120_000 - 1);
         // The fourth candle steps two shifts (a minute the market did not trade).
         assert_eq!(candles[3].open_time, day_ms + 4 * 60_000);

@@ -664,18 +664,17 @@ fn a_missing_oanda_login_prompts_only_where_oanda_is_the_venue() {
         "no Oanda credential card on the All tab"
     );
 
-    // On the Forex tab the same failure is a card that opens the Oanda settings page.
+    // On the Forex tab Dukascopy searches without a credential, so the search answers and
+    // there is no card asking for Oanda.
     rig.picker.set_scope(Scope::Forex);
     rig.settle();
     let ctx = rig.screen.ctx.clone();
     let lookup = rig.picker.lookup();
     let listing = rig.picker.listing(&ctx);
-    let notice = rig
-        .picker
-        .notice(&listing, &lookup)
-        .expect("forex cannot be searched");
-    assert_eq!(notice.title, "Set up Oanda to search forex");
-    assert_eq!(notice.settings, Some(SettingsPage::Oanda));
+    assert!(
+        rig.picker.notice(&listing, &lookup).is_none(),
+        "Dukascopy searches forex without Oanda"
+    );
     let shown = texts(&mut rig);
     assert!(
         shown

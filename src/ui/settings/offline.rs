@@ -157,7 +157,7 @@ fn markets_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Ve
         )),
         |ui| {
             card(ui, |ui| {
-                let instruments = degenview_market::dukascopy::INSTRUMENTS;
+                let instruments = offline::downloadable_markets();
                 for (index, instrument) in instruments.iter().enumerate() {
                     if index > 0 {
                         kit::divider(ui);

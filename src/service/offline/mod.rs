@@ -59,6 +59,12 @@ static PROGRESS: Mutex<Option<DownloadProgress>> = Mutex::new(None);
 static CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
 /// The job's progress, `None` before the first download of this run.
+/// The markets the Download page offers, as the datafeed lists them: the view asks here rather
+/// than naming the datafeed's own list.
+pub fn downloadable_markets() -> &'static [Instrument] {
+    degenview_market::dukascopy::INSTRUMENTS
+}
+
 pub fn download_progress() -> Option<DownloadProgress> {
     PROGRESS.lock().expect("a lock").clone()
 }

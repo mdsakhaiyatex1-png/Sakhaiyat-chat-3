@@ -21693,3 +21693,140 @@ msgstr "SEC 的数据尚未包含 {date} 提交的 {form}。"
 #: src/ui/fundamentals/message.rs
 msgid "The SEC's figures reach {reached}. The {form} filed {date} is not in them yet."
 msgstr "SEC 的数据截至 {reached}。{date} 提交的 {form} 尚未包含在内。"
+
+#: src/ui/settings/offline.rs
+msgid "A year of minute data per market. Every timeframe on the chart is folded out of these minutes."
+msgstr "每个市场一年的分钟数据。图表上的每个周期都由这些分钟展开。"
+
+#: src/ui/settings/offline.rs
+msgid "Checking for the api file…"
+msgstr "正在检查 api 文件…"
+
+#: src/ui/settings/offline.rs
+msgid "Choose at least one market above."
+msgstr "请至少选择一个市场。"
+
+#: src/host/settings/mod.rs
+msgid "Could not write the api file: {error}"
+msgstr "无法写入 api 文件：{error}"
+
+#: src/ui/settings/offline.rs
+msgid "Create api file"
+msgstr "创建 api 文件"
+
+#: src/ui/settings/offline.rs
+msgid "Download"
+msgstr "下载"
+
+#: src/ui/workspace/tool_sidebar.rs
+msgid "Download market data"
+msgstr "下载市场数据"
+
+#: src/ui/settings/offline.rs
+msgid "Downloaded {days} days."
+msgstr "已下载 {days} 天。"
+
+#: src/ui/settings/offline.rs
+msgid "Downloaded {days} days; {count} day failed."
+msgid_plural "Downloaded {days} days; {count} days failed."
+msgstr[0] "已下载 {days} 天；{count} 天失败。"
+
+#: src/service/offline/exness.rs src/ui/settings/offline.rs
+msgid "Exness API"
+msgstr "Exness API"
+
+#: src/ui/settings/offline.rs
+msgid "Exness API key"
+msgstr "Exness API 密钥"
+
+#: src/ui/settings/offline.rs
+msgid "Exness access point"
+msgstr "Exness 接入点"
+
+#: src/ui/settings/offline.rs
+msgid "Exness account id"
+msgstr "Exness 账户 ID"
+
+#: src/ui/settings/offline.rs
+msgid "Fills the chosen markets back one year, and prunes the oldest data out as new days arrive."
+msgstr "将所选市场回填一年，并随着新一天到来剔除最旧的数据。"
+
+#: src/ui/settings/window.rs
+msgid "Keep a year of market data on this computer, and choose when DegenView runs live."
+msgstr "在本机保留一年的市场数据，并选择 DegenView 何时联网运行。"
+
+#: src/ui/settings/offline.rs
+msgid "Keys found. The live tail is ready."
+msgstr "已找到密钥。实时尾部已就绪。"
+
+#: src/ui/settings/offline.rs
+msgid "Live data"
+msgstr "实时数据"
+
+#: src/ui/settings/offline.rs
+msgid "Markets to download"
+msgstr "要下载的市场"
+
+#: src/ui/settings/offline.rs
+msgid "No api file found."
+msgstr "未找到 api 文件。"
+
+#: src/ui/settings/offline.rs
+msgid "Not set: {field}"
+msgstr "未设置：{field}"
+
+#: src/ui/settings/offline.rs
+msgid "Nothing downloaded yet."
+msgstr "尚未下载任何内容。"
+
+#: src/ui/settings/offline.rs
+msgid "Off keeps DegenView on the data saved on this computer — charts, indicators and alerts keep working, and nothing is requested over the network."
+msgstr "关闭时 DegenView 使用本机保存的数据 — 图表、指标和提醒照常工作，不会通过网络请求任何内容。"
+
+#: src/ui/settings/offline.rs
+msgid "Off: only data saved on this computer is shown."
+msgstr "关闭：只显示本机保存的数据。"
+
+#: src/ui/settings/offline.rs
+msgid "Offline"
+msgstr "离线"
+
+#: src/ui/workspace/tool_sidebar.rs
+msgid "Offline & Downloads"
+msgstr "离线与下载"
+
+#: src/ui/settings/offline.rs
+msgid "On: charts fill from the network as things happen."
+msgstr "开启：图表随行情从网络填充。"
+
+#: src/ui/settings/offline.rs
+msgid "Stopped after {days} days."
+msgstr "已在 {days} 天后停止。"
+
+#: src/ui/settings/offline.rs
+msgid "The api file could not be read."
+msgstr "无法读取 api 文件。"
+
+#: src/ui/settings/offline.rs
+msgid "The api file is not complete yet."
+msgstr "api 文件尚不完整。"
+
+#: src/ui/settings/offline.rs
+msgid "The keys stay in this file on your computer. They are never copied into the app's settings or sent anywhere but Exness."
+msgstr "密钥保存在本机的这个文件中。它们绝不会复制到应用设置里，也绝不会发送到 Exness 以外的任何地方。"
+
+#: src/ui/settings/offline.rs
+msgid "The newest minutes come from your Exness account, signed with the keys in the api file."
+msgstr "最新的分钟数据来自您的 Exness 账户，用 api 文件中的密钥签名。"
+
+#: src/ui/settings/offline.rs
+msgid "Writes a blank file with places for your Exness API key, secret key and account."
+msgstr "写入一个空文件，留出 Exness API 密钥、私钥和账户的位置。"
+
+#: src/host/settings/mod.rs
+msgid "Wrote {path}"
+msgstr "已写入 {path}"
+
+#: src/ui/settings/offline.rs
+msgid "{symbol}: {done} of {total} days"
+msgstr "{symbol}：{total} 天中已完成 {done} 天"

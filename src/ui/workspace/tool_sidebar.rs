@@ -822,7 +822,6 @@ fn flyout_tile(
     ));
     let clicked = response.clicked();
     let toggle = arrow_response.clicked()
-        || response.secondary_clicked()
         || (clicked && held)
         || (response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::ArrowRight)));
     egui::Popup::menu(&response)
@@ -2249,10 +2248,10 @@ mod tests {
         let zoom_out = 10.0 + 40.0 * 9.0 + BUTTON / 2.0;
         let actions = click(&ctx, &mut time, size, pos2(22.0, zoom_out), &input);
         assert!(!actions.contains(&ToolSidebarAction::ZoomOut));
-        // Zoom in itself still fits there.
+        // Nor does zoom in fit above the limit: both arms have given their room away.
         let zoom = zoom_out - 40.0;
         let actions = click(&ctx, &mut time, size, pos2(22.0, zoom), &input);
-        assert_eq!(actions, vec![ToolSidebarAction::ArmZoomIn]);
+        assert!(actions.is_empty(), "the zoom arms gave way: {actions:?}");
     }
 
     #[test]

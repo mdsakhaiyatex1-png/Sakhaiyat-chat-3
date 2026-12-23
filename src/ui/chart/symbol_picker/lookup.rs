@@ -235,7 +235,8 @@ mod tests {
                 "DEXScreener",
                 "CoinGecko",
                 "Alpaca",
-                "Oanda"
+                "Oanda",
+                "Dukascopy"
             ]
         );
         assert_eq!(
@@ -243,6 +244,9 @@ mod tests {
             ["Coinbase"]
         );
         assert_eq!(names(&of("btc", Scope::Stocks), Scope::Stocks), ["Alpaca"]);
-        assert_eq!(names(&of("eur", Scope::Forex), Scope::Forex), ["Oanda"]);
+        assert_eq!(
+            names(&of("eur", Scope::Forex), Scope::Forex),
+            ["Oanda", "Dukascopy"]
+        );
     }
 }

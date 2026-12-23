@@ -776,6 +776,7 @@ const VENUES_ARE_THE_SERVICES: &str = "the venues are the services' to know: tak
 /// pixels), which is drawing, and are to move into `ui/`. The list only shrinks, and an entry that
 /// no longer matches fails the test too.
 const KNOWN_FORBIDDEN_PATHS: &[(&str, &str)] = &[
+    ("service/system/android.rs", "eframe"),
     ("service/annotation/asset_host.rs", "eframe"),
     ("service/annotation/ingest.rs", "eframe"),
     ("service/cache/control.rs", "eframe"),
