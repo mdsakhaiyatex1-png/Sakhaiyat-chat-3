@@ -27,6 +27,7 @@ use degenview_market::ports::http;
 use degenview_market_core::Kline;
 use degenview_market_core::market::quote::SourceQuote;
 use std::collections::BTreeMap;
+#[cfg(not(test))]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};

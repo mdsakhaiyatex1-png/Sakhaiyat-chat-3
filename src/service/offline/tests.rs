@@ -312,9 +312,10 @@ fn the_exness_tail_corrects_the_newest_minutes_of_the_store() {
     // does not hold at all.
     let corrected = DAY + 3 * 3_600_000;
     let fresh = corrected + 60_000;
-    // The page is read at this instant, so the overlay asks from two hours back to just
-    // past it — the same window refresh() builds.
-    let now = corrected + 30_000;
+    // The page is read two minutes after the correction — past the minute only Exness has
+    // — so the overlay asks from two hours back to just past it, the window refresh()
+    // builds.
+    let now = corrected + 120_000;
     let iso = degenview_market_core::calendar::iso8601;
     let url = format!(
         "https://api.example/v1/market-data/accounts/42/candles?instrument=EURUSD\
