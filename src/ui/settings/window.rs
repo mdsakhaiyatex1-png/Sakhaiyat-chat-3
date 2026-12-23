@@ -436,8 +436,7 @@ pub fn show(
     let content = if cfg!(target_os = "android") && full.width() < 560.0 {
         let nav_height = 44.0;
         let nav_rect = Rect::from_min_size(full.min, Vec2::new(full.width(), nav_height));
-        ui.painter()
-            .rect_filled(nav_rect, 0.0, theme::background());
+        ui.painter().rect_filled(nav_rect, 0.0, theme::background());
         ui.painter().hline(
             full.x_range(),
             nav_rect.bottom() + 0.5,
@@ -615,7 +614,9 @@ pub fn show(
                 tr!(
                     "Keep a year of market data on this computer, and choose when DegenView runs live."
                 ),
-                |ui| crate::ui::settings::offline::body(ui, &mut state.offline, &mut offline_actions),
+                |ui| {
+                    crate::ui::settings::offline::body(ui, &mut state.offline, &mut offline_actions)
+                },
             );
             actions.extend(offline_actions.into_iter().map(SettingsAction::Offline));
         }
@@ -801,10 +802,8 @@ fn sidebar(ui: &mut egui::Ui, state: &mut SettingsState) {
             .show(ui, |ui| {
                 ui.add_space(SIDEBAR_TOP);
                 for section in SettingsSection::visible() {
-                    let (row_rect, response) = ui.allocate_exact_size(
-                        Vec2::new(area.width(), SIDEBAR_ROW),
-                        Sense::click(),
-                    );
+                    let (row_rect, response) = ui
+                        .allocate_exact_size(Vec2::new(area.width(), SIDEBAR_ROW), Sense::click());
                     let rect = Rect::from_min_size(
                         Pos2::new(row_rect.left() + 10.0, row_rect.top()),
                         Vec2::new((row_rect.width() - 20.0).max(40.0), SIDEBAR_ROW - 1.0),

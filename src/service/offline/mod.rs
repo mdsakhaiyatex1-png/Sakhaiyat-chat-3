@@ -20,10 +20,10 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+use degenview_market::dukascopy::{HISTORY_DAYS, Instrument, instrument_of};
 use degenview_market::error::ProviderError;
 use degenview_market::ports::history::History;
 use degenview_market::ports::http;
-use degenview_market::dukascopy::{HISTORY_DAYS, instrument_of, Instrument};
 use degenview_market_core::Kline;
 use degenview_market_core::market::quote::SourceQuote;
 use std::collections::BTreeMap;
@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use datafeed::{Fetch, FeedError};
+use datafeed::{FeedError, Fetch};
 use store::Store;
 
 pub use download::{Progress, Report};
@@ -228,7 +228,12 @@ impl HistoryService {
         // The Exness tail, over the store's own newest minutes — the seam the live overlay
         // is there to close.
         if live()
-            && let Some(tail) = self.tails.lock().expect("a lock").get(instrument.id).cloned()
+            && let Some(tail) = self
+                .tails
+                .lock()
+                .expect("a lock")
+                .get(instrument.id)
+                .cloned()
         {
             let mut newest = BTreeMap::new();
             for candle in tail.exness {
@@ -308,7 +313,8 @@ impl HistoryService {
         let _ = self.fetch_day(instrument, today, now_ms);
         if self.exness.config().is_some()
             && let Ok(candles) =
-                self.exness.candles(&instrument.id, now_ms - TAIL_OVERLAY_MS, now_ms + 1)
+                self.exness
+                    .candles(&instrument.id, now_ms - TAIL_OVERLAY_MS, now_ms + 1)
         {
             tail.exness = candles;
         }
@@ -330,7 +336,9 @@ impl HistoryService {
         let body = match self.fetch.get(&url, &datafeed::headers()) {
             Ok(body) => body,
             Err(FeedError::Missing) => {
-                let _ = self.store.write_day(&instrument.id, day_ms, datafeed::EMPTY_DAY);
+                let _ = self
+                    .store
+                    .write_day(&instrument.id, day_ms, datafeed::EMPTY_DAY);
                 return Err(FeedError::Missing);
             }
             Err(error) => return Err(error),
@@ -382,7 +390,11 @@ impl HistoryService {
             &cancel,
             &progress,
             now_ms,
-            if self.pause_ms == 0 { Duration::ZERO } else { PACE },
+            if self.pause_ms == 0 {
+                Duration::ZERO
+            } else {
+                PACE
+            },
         )
     }
 

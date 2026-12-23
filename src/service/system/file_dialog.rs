@@ -122,8 +122,7 @@ fn run(script: &str) -> Result<Option<PathBuf>, String> {
 
 #[cfg(target_os = "android")]
 fn android_staged_save_path(default_name: &str) -> Result<Option<PathBuf>, String> {
-    let dir = crate::service::system::android::downloads_dir()
-        .unwrap_or_else(std::env::temp_dir);
+    let dir = crate::service::system::android::downloads_dir().unwrap_or_else(std::env::temp_dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let safe_name = std::path::Path::new(default_name)
         .file_name()
@@ -143,7 +142,12 @@ pub fn choose_csv(prompt: &str) -> Result<Option<PathBuf>, String> {
     {
         Ok(crate::service::system::android::pick_open_file(
             prompt,
-            &["text/csv", "text/comma-separated-values", "text/plain", "*/*"],
+            &[
+                "text/csv",
+                "text/comma-separated-values",
+                "text/plain",
+                "*/*",
+            ],
         ))
     }
     #[cfg(not(any(target_os = "linux", target_os = "android")))]

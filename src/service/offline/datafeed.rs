@@ -104,7 +104,11 @@ pub(super) fn decode_day(body: &str, day_ms: i64) -> Result<Vec<Kline>, Provider
         ));
     }
     // A day the market never opened answers with null prices and no rows.
-    if value.get("times").and_then(serde_json::Value::as_array).is_none_or(Vec::is_empty) {
+    if value
+        .get("times")
+        .and_then(serde_json::Value::as_array)
+        .is_none_or(Vec::is_empty)
+    {
         return Ok(Vec::new());
     }
     let shift = number(&value, "shift")? as i64;
@@ -182,9 +186,7 @@ pub(super) fn kind_of(error: FeedError) -> ErrorKind {
         FeedError::Status(429) => ErrorKind::RateLimited,
         FeedError::Status(403) => ErrorKind::Blocked,
         FeedError::Status(status) => ErrorKind::Transport(http::Error::Status(status)),
-        FeedError::Network(message) => {
-            ErrorKind::Transport(http::Error::Network(message))
-        }
+        FeedError::Network(message) => ErrorKind::Transport(http::Error::Network(message)),
         // A missing file is answered as an empty day by the caller, never as an error.
         FeedError::Missing => ErrorKind::NoData,
     }
@@ -259,7 +261,11 @@ mod tests {
         // The fourth candle steps two shifts (a minute the market did not trade).
         assert_eq!(candles[3].open_time, day_ms + 4 * 60_000);
         assert_eq!(candles[3].volume, 7.75);
-        assert!(candles.windows(2).all(|pair| pair[0].open_time < pair[1].open_time));
+        assert!(
+            candles
+                .windows(2)
+                .all(|pair| pair[0].open_time < pair[1].open_time)
+        );
     }
 
     #[test]
@@ -267,7 +273,10 @@ mod tests {
         let body = r#"{"timestamp":1749254400000,"multiplier":1.0E-5,
             "open":null,"high":null,"low":null,"close":null,"shift":60000,
             "times":[],"opens":[],"highs":[],"lows":[],"closes":[],"volumes":[]}"#;
-        assert_eq!(decode_day(body, 1_749_254_400_000).expect("empty"), Vec::new());
+        assert_eq!(
+            decode_day(body, 1_749_254_400_000).expect("empty"),
+            Vec::new()
+        );
         assert_eq!(decode_day(EMPTY_DAY, 0).expect("marker"), Vec::new());
     }
 
@@ -275,10 +284,7 @@ mod tests {
     fn an_answer_of_the_hosts_own_saying_is_a_kind() {
         let body = r#"{"data":null,"error":"From time is too late","statusCode":400}"#;
         let error = decode_day(body, 0).expect_err("an error answer");
-        assert_eq!(
-            error.kind,
-            ErrorKind::Transport(http::Error::Status(400))
-        );
+        assert_eq!(error.kind, ErrorKind::Transport(http::Error::Status(400)));
         assert!(decode_day("not json", 0).is_err());
     }
 

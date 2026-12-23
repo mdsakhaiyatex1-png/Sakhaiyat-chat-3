@@ -401,52 +401,52 @@ impl DegenViewApp {
         }
         #[cfg(not(target_os = "android"))]
         {
-        // What a script alert would watch: the focused chart's market.
-        let chart_info = self.current_pine_chart_info();
-        let env = self.window_env();
-        for (window, placement) in self.tabs.windows().snapshot() {
-            let (title, is_scripts) = env
-                .tabs
-                .content(window.active)
-                .and_then(|content| {
-                    let content = content.lock().ok()?;
-                    Some((content.title(), matches!(&*content, TabContent::Pine(_))))
-                })
-                .unwrap_or_default();
-            // The Pine Studio shrinks to what its panes' minimums allow.
-            let min = if is_scripts {
-                [620.0, 420.0]
-            } else {
-                [960.0, 620.0]
-            };
-            let mut builder = crate::ui::window::chrome::apply(
-                egui::ViewportBuilder::default()
-                    .with_title(title)
-                    .with_inner_size(placement.size)
-                    .with_min_inner_size(min),
-            );
-            if let Some(position) = placement.position {
-                builder = builder.with_position(position);
+            // What a script alert would watch: the focused chart's market.
+            let chart_info = self.current_pine_chart_info();
+            let env = self.window_env();
+            for (window, placement) in self.tabs.windows().snapshot() {
+                let (title, is_scripts) = env
+                    .tabs
+                    .content(window.active)
+                    .and_then(|content| {
+                        let content = content.lock().ok()?;
+                        Some((content.title(), matches!(&*content, TabContent::Pine(_))))
+                    })
+                    .unwrap_or_default();
+                // The Pine Studio shrinks to what its panes' minimums allow.
+                let min = if is_scripts {
+                    [620.0, 420.0]
+                } else {
+                    [960.0, 620.0]
+                };
+                let mut builder = crate::ui::window::chrome::apply(
+                    egui::ViewportBuilder::default()
+                        .with_title(title)
+                        .with_inner_size(placement.size)
+                        .with_min_inner_size(min),
+                );
+                if let Some(position) = placement.position {
+                    builder = builder.with_position(position);
+                }
+                let env = env.clone();
+                let chart_info = chart_info.clone();
+                let window_id = window.id;
+                ctx.show_viewport_deferred(
+                    TabWindowHost::viewport_id(window_id),
+                    builder,
+                    move |ui, _class| {
+                        show_window(ui, &env, window_id, chart_info.clone());
+                        // Over everything the window drew.
+                        crate::ui::window::chrome::handle_resize_edges(ui.ctx());
+                    },
+                );
             }
-            let env = env.clone();
-            let chart_info = chart_info.clone();
-            let window_id = window.id;
-            ctx.show_viewport_deferred(
-                TabWindowHost::viewport_id(window_id),
-                builder,
-                move |ui, _class| {
-                    show_window(ui, &env, window_id, chart_info.clone());
-                    // Over everything the window drew.
-                    crate::ui::window::chrome::handle_resize_edges(ui.ctx());
-                },
-            );
-        }
-        // With a Pine Studio open, ⌘Q is answered by the app (see `request_quit`).
-        native_bridge::intercept_quit(self.tabs.slots().iter().any(|tab| {
-            tab.content
-                .lock()
-                .is_ok_and(|content| matches!(&*content, TabContent::Pine(_)))
-        }));
+            // With a Pine Studio open, ⌘Q is answered by the app (see `request_quit`).
+            native_bridge::intercept_quit(self.tabs.slots().iter().any(|tab| {
+                tab.content
+                    .lock()
+                    .is_ok_and(|content| matches!(&*content, TabContent::Pine(_)))
+            }));
         }
     }
 

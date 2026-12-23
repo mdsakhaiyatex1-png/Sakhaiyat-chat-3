@@ -28,7 +28,10 @@ impl Default for FakeFeed {
 
 impl FakeFeed {
     pub fn with_reply(&self, url: &str, reply: Result<String, FeedError>) {
-        self.replies.lock().expect("a lock").insert(url.to_owned(), reply);
+        self.replies
+            .lock()
+            .expect("a lock")
+            .insert(url.to_owned(), reply);
     }
 
     pub fn asked(&self) -> Vec<String> {
@@ -73,7 +76,9 @@ const DAY: i64 = 1_749_081_600_000; // 2025-06-05, a Thursday
 /// app remembers it by) and put it back afterwards.
 fn live_guard() -> MutexGuard<'static, ()> {
     static GUARD: Mutex<()> = Mutex::new(());
-    let guard = GUARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = GUARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     LIVE_STARTED.call_once(|| {});
     guard
 }
@@ -89,7 +94,10 @@ fn service(feed: &Arc<FakeFeed>, root: PathBuf) -> HistoryService {
 }
 
 fn temp_root(name: &str) -> PathBuf {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let root = std::env::temp_dir().join(format!("offline-svc-{name}-{nanos}"));
     let _ = std::fs::remove_dir_all(&root);
     root
@@ -101,7 +109,10 @@ fn with_live_off_the_store_answers_and_nothing_is_asked_for() {
     let root = temp_root("offline");
     let feed = Arc::new(FakeFeed::default());
     let service = service(&feed, root.clone());
-    service.store.write_day("EURUSD", DAY, &day_body(DAY)).expect("written");
+    service
+        .store
+        .write_day("EURUSD", DAY, &day_body(DAY))
+        .expect("written");
     LIVE.store(false, Ordering::Relaxed);
     let answer = service.page("EURUSD", 60, DAY + 3 * 3_600_000, None);
     LIVE.store(true, Ordering::Relaxed);
@@ -127,7 +138,9 @@ fn a_day_the_store_is_missing_is_filled_from_the_datafeed() {
     let rows = service.page("EURUSD", 1_440, now_ms, None).expect("filled");
     let asked = feed.asked();
     assert!(
-        asked.iter().any(|url| url.contains("/EUR-USD/BID/2025/6/4")),
+        asked
+            .iter()
+            .any(|url| url.contains("/EUR-USD/BID/2025/6/4")),
         "the completed day behind: {asked:?}"
     );
     assert!(
@@ -138,8 +151,14 @@ fn a_day_the_store_is_missing_is_filled_from_the_datafeed() {
     assert!(rows.iter().any(|row| row.open_time == DAY));
     // What was fetched is in the store now: the next page need not ask again.
     let before = feed.asked().len();
-    service.page("EURUSD", 1_440, now_ms, None).expect("from the store");
-    assert_eq!(feed.asked().len(), before, "the store's days are not refetched");
+    service
+        .page("EURUSD", 1_440, now_ms, None)
+        .expect("from the store");
+    assert_eq!(
+        feed.asked().len(),
+        before,
+        "the store's days are not refetched"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -156,9 +175,14 @@ fn a_date_before_the_instrument_listed_is_kept_as_an_empty_day() {
     );
     let service = service(&feed, root.clone());
     let now_ms = DAY - 39 * DAY_MS;
-    service.page("EURUSD", 1_440, now_ms, None).expect("an empty day is not an error");
+    service
+        .page("EURUSD", 1_440, now_ms, None)
+        .expect("an empty day is not an error");
     assert_eq!(
-        service.store.read_day("EURUSD", DAY - 40 * DAY_MS).expect("the marker"),
+        service
+            .store
+            .read_day("EURUSD", DAY - 40 * DAY_MS)
+            .expect("the marker"),
         datafeed::EMPTY_DAY
     );
     let _ = std::fs::remove_dir_all(&root);
@@ -171,7 +195,10 @@ fn nothing_older_than_the_year_is_answered_or_asked_for() {
     let feed = Arc::new(FakeFeed::default());
     let service = service(&feed, root.clone());
     let old = DAY - 400 * DAY_MS;
-    service.store.write_day("EURUSD", old, &day_body(old)).expect("written");
+    service
+        .store
+        .write_day("EURUSD", old, &day_body(old))
+        .expect("written");
     let rows = service
         .page("EURUSD", 2_000_000, DAY + 3 * 3_600_000, None)
         .expect("a year at most");
@@ -190,9 +217,14 @@ fn a_short_page_keeps_the_newest_candles_oldest_first() {
     let service = service(&feed, root.clone());
     for back in 0..3 {
         let day = DAY - back * DAY_MS;
-        service.store.write_day("EURUSD", day, &day_body(day)).expect("written");
+        service
+            .store
+            .write_day("EURUSD", day, &day_body(day))
+            .expect("written");
     }
-    let rows = service.page("EURUSD", 2, DAY + 3 * 3_600_000, None).expect("two");
+    let rows = service
+        .page("EURUSD", 2, DAY + 3 * 3_600_000, None)
+        .expect("two");
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].open_time, DAY - DAY_MS);
     assert_eq!(rows[1].open_time, DAY);
@@ -209,7 +241,10 @@ fn a_refresh_failure_leaves_the_store_answering() {
         Err(FeedError::Status(500)),
     )]);
     let service = service(&feed, root.clone());
-    service.store.write_day("EURUSD", DAY - DAY_MS, &day_body(DAY - DAY_MS)).expect("written");
+    service
+        .store
+        .write_day("EURUSD", DAY - DAY_MS, &day_body(DAY - DAY_MS))
+        .expect("written");
     // The window reaches into today, which cannot be fetched: yesterday's file is the answer,
     // and the failure is not an error the caller has to handle.
     let rows = service
@@ -249,7 +284,10 @@ fn the_exness_tail_corrects_the_newest_minutes_of_the_store() {
         tails: Mutex::new(HashMap::new()),
         pause_ms: 0,
     };
-    service.store.write_day("EURUSD", DAY, &day_body(DAY)).expect("written");
+    service
+        .store
+        .write_day("EURUSD", DAY, &day_body(DAY))
+        .expect("written");
     // A minute the store holds, answered with a different close by Exness, and one the store
     // does not hold at all.
     let corrected = DAY + 3 * 3_600_000;
@@ -279,7 +317,10 @@ fn the_exness_tail_corrects_the_newest_minutes_of_the_store() {
         .iter()
         .find(|row| row.open_time == corrected)
         .expect("the corrected minute");
-    assert_eq!(corrected_row.close, 1.25, "Exness's close wins over the store's");
+    assert_eq!(
+        corrected_row.close, 1.25,
+        "Exness's close wins over the store's"
+    );
     assert!(
         rows.iter().any(|row| row.open_time == fresh),
         "the minute only Exness had is in the answer"
@@ -307,9 +348,15 @@ fn a_quote_carries_the_close_of_the_day_before() {
         .expect("written");
     service
         .store
-        .write_day("EURUSD", DAY, &day_body(DAY).replace(r#""close":1.15"#, r#""close":1.12"#))
+        .write_day(
+            "EURUSD",
+            DAY,
+            &day_body(DAY).replace(r#""close":1.15"#, r#""close":1.12"#),
+        )
         .expect("written");
-    let quote = service.quote("EURUSD", DAY + 3 * 3_600_000).expect("a quote");
+    let quote = service
+        .quote("EURUSD", DAY + 3 * 3_600_000)
+        .expect("a quote");
     assert_eq!(quote.price, 1.12);
     assert_eq!(quote.previous_day_price, Some(1.09));
     assert_eq!(quote.timestamp_ms, Some(DAY + 60_000 - 1));
@@ -322,7 +369,9 @@ fn an_unknown_market_is_refused_rather_than_guessed() {
     let root = temp_root("unknown");
     let feed = Arc::new(FakeFeed::default());
     let service = service(&feed, root.clone());
-    let error = service.page("DOGEUSD", 60, DAY, None).expect_err("not listed");
+    let error = service
+        .page("DOGEUSD", 60, DAY, None)
+        .expect_err("not listed");
     assert_eq!(
         error.kind,
         degenview_market::error::ErrorKind::UnknownSymbol

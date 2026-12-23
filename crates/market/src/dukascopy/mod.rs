@@ -73,11 +73,7 @@ impl Venue for Dukascopy {
 
 impl CandleSource for Dukascopy {
     fn fetch_candles(&self, request: &CandleRequest<'_>) -> Result<Vec<Kline>, ProviderError> {
-        kline_endpoint::candles(
-            &Endpoint { venue: self },
-            self.clock.now_ms(),
-            request,
-        )
+        kline_endpoint::candles(&Endpoint { venue: self }, self.clock.now_ms(), request)
     }
 }
 

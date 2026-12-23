@@ -136,7 +136,8 @@ impl ChartCard {
         // Two-finger pinch on touchscreens cancels any one-finger drag and zooms/pans about the
         // pinch center smoothly.
         if let Some(touch) = ui.input(|input| input.multi_touch())
-            && (response.rect.contains(touch.start_pos) || nav.regions.plot.contains(touch.start_pos))
+            && (response.rect.contains(touch.start_pos)
+                || nav.regions.plot.contains(touch.start_pos))
         {
             self.gesture = None;
             if !self.snapshot_select {
@@ -150,16 +151,12 @@ impl ChartCard {
                     && (touch.zoom_delta - 1.0).abs() > f32::EPSILON
                 {
                     let factor = (1.0 / touch.zoom_delta).clamp(0.5, 2.0);
-                    let on_price_axis = nav.shown.is_some()
-                        && nav.regions.of(touch.start_pos) == Region::PriceAxis;
+                    let on_price_axis =
+                        nav.shown.is_some() && nav.regions.of(touch.start_pos) == Region::PriceAxis;
                     if on_price_axis {
                         self.stretch_prices(factor, nav);
                     } else {
-                        self.zoom_by(
-                            factor,
-                            self.pointer_anchor(Some(touch.start_pos), nav),
-                            nav,
-                        );
+                        self.zoom_by(factor, self.pointer_anchor(Some(touch.start_pos), nav), nav);
                     }
                 }
             }

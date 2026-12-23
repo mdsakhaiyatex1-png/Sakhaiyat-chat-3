@@ -256,8 +256,7 @@ impl History for FakeHistory {
         before: Option<i64>,
         _now_ms: i64,
     ) -> Result<Vec<Kline>, ProviderError> {
-        lock(&self.asked)
-            .push((symbol.to_owned(), base, limit, before));
+        lock(&self.asked).push((symbol.to_owned(), base, limit, before));
         if let Some((source, kind)) = lock(&self.fail).clone() {
             return Err(ProviderError::new(source, kind));
         }

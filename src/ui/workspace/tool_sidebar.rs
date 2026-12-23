@@ -369,10 +369,8 @@ pub fn show(ui: &mut Ui, input: &ToolSidebarInput) -> Vec<ToolSidebarAction> {
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .auto_shrink([false, false])
             .show(&mut child, |scroll_ui| {
-                let (virtual_strip, _) = scroll_ui.allocate_exact_size(
-                    vec2(strip.width(), 760.0),
-                    egui::Sense::hover(),
-                );
+                let (virtual_strip, _) =
+                    scroll_ui.allocate_exact_size(vec2(strip.width(), 760.0), egui::Sense::hover());
                 actions = show_in_strip(scroll_ui, virtual_strip, strip_right, input);
             });
         return actions;

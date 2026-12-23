@@ -263,7 +263,8 @@ impl DataSource {
     /// where they follow no clock known here: a line's points are as far apart as the provider
     /// spaces them, and a currency market shuts at weekends, which no grid says.
     pub fn bar_clock(self) -> Option<Grid> {
-        (!self.is_line_chart() && !matches!(self, Self::Oanda | Self::Dukascopy)).then(|| self.grid())
+        (!self.is_line_chart() && !matches!(self, Self::Oanda | Self::Dukascopy))
+            .then(|| self.grid())
     }
 
     /// Whether the source's bars close on the UTC clock, which a countdown to a bar's close needs.

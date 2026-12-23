@@ -2,10 +2,10 @@
 //! app's data folder, read back into candles and cut down to the year the app keeps.
 
 use super::datafeed;
-use degenview_market::error::ProviderError;
-use degenview_market_core::Kline;
 #[cfg(test)]
 use super::datafeed::EMPTY_DAY;
+use degenview_market::error::ProviderError;
+use degenview_market_core::Kline;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -141,7 +141,11 @@ impl Store {
         };
         let mut days = 0;
         let mut bytes = 0;
-        for year in fs::read_dir(root.join(symbol)).into_iter().flatten().flatten() {
+        for year in fs::read_dir(root.join(symbol))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             for month in fs::read_dir(year.path()).into_iter().flatten().flatten() {
                 for day in fs::read_dir(month.path()).into_iter().flatten().flatten() {
                     if day
@@ -184,7 +188,13 @@ impl Store {
 fn day_ms_of(path: &Path) -> Option<i64> {
     let day: i64 = path.file_stem()?.to_str()?.parse().ok()?;
     let month: i64 = path.parent()?.file_name()?.to_str()?.parse().ok()?;
-    let year: i64 = path.parent()?.parent()?.file_name()?.to_str()?.parse().ok()?;
+    let year: i64 = path
+        .parent()?
+        .parent()?
+        .file_name()?
+        .to_str()?
+        .parse()
+        .ok()?;
     Some(degenview_market_core::calendar::days_from_civil(year, month, day) * 86_400_000)
 }
 
@@ -206,7 +216,10 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_store(name: &str) -> (Store, PathBuf) {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let root = std::env::temp_dir().join(format!("offline-store-{name}-{nanos}"));
         let _ = fs::remove_dir_all(&root);
         (Store::at(root.clone()), root)
@@ -222,7 +235,9 @@ mod tests {
             "times":[0,1],"opens":[0,1],"highs":[0,0],"lows":[0,0],"closes":[0,0],
             "volumes":[1.0,2.0]}"#;
         store.write_day("EURUSD", DAY, body).expect("written");
-        let candles = store.read_window("EURUSD", DAY, DAY + 86_400_000).expect("read");
+        let candles = store
+            .read_window("EURUSD", DAY, DAY + 86_400_000)
+            .expect("read");
         assert_eq!(candles.len(), 2);
         assert_eq!(candles[0].open_time, DAY);
         assert_eq!(candles[1].open_time, DAY + 60_000);
@@ -250,7 +265,9 @@ mod tests {
         let old = DAY - 400 * 86_400_000;
         let recent = DAY - 10 * 86_400_000;
         store.write_day("EURUSD", old, EMPTY_DAY).expect("written");
-        store.write_day("EURUSD", recent, EMPTY_DAY).expect("written");
+        store
+            .write_day("EURUSD", recent, EMPTY_DAY)
+            .expect("written");
         let removed = store.prune("EURUSD", DAY - 365 * 86_400_000);
         assert_eq!(removed, 1);
         assert!(store.read_day("EURUSD", old).is_none());
@@ -265,7 +282,9 @@ mod tests {
         store.write_day("XAUUSD", DAY, EMPTY_DAY).expect("written");
         let all = store.all_stats();
         assert_eq!(
-            all.iter().map(|(symbol, ..)| symbol.as_str()).collect::<Vec<_>>(),
+            all.iter()
+                .map(|(symbol, ..)| symbol.as_str())
+                .collect::<Vec<_>>(),
             ["EURUSD", "XAUUSD"]
         );
         assert!(all.iter().all(|(_, days, _)| *days == 1));

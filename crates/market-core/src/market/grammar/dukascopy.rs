@@ -7,9 +7,7 @@ pub struct Grammar;
 
 impl SymbolGrammar for Grammar {
     fn id(&self, symbol: &str) -> String {
-        symbol
-            .to_uppercase()
-            .replace(['/', '-', ' ', '_'], "")
+        symbol.to_uppercase().replace(['/', '-', ' ', '_'], "")
     }
 
     fn display(&self, symbol: &str) -> String {

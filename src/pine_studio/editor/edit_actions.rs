@@ -165,9 +165,11 @@ fn splice(ctx: &egui::Context, state: &mut EditorState, range: Range<usize>, wit
     state.source = edited;
     state.select_to = None;
     let mut edit_state = TextEditState::load(ctx, state.id).unwrap_or_default();
-    edit_state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(
-        start + with.chars().count(),
-    ))));
+    edit_state
+        .cursor
+        .set_char_range(Some(CCursorRange::one(CCursor::new(
+            start + with.chars().count(),
+        ))));
     edit_state.store(ctx, state.id);
     taken
 }

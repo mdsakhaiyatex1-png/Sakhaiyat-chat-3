@@ -324,8 +324,7 @@ fn instrument_from(token: &str) -> Result<WatchlistInstrument, String> {
                 (3..=24).contains(&symbol.len()) && symbol.chars().all(is_upper_alphanumeric);
             if !valid {
                 return Err(
-                    "Dukascopy instruments are written together, like EURUSD or XAUUSD"
-                        .to_owned(),
+                    "Dukascopy instruments are written together, like EURUSD or XAUUSD".to_owned(),
                 );
             }
             Ok(item(source, &symbol, &symbol, &symbol))

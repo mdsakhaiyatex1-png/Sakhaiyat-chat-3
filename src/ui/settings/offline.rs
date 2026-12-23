@@ -87,7 +87,10 @@ impl OfflineState {
 /// "730 days · 18.4 MB" for one stored market.
 pub fn stored_label(days: usize, bytes: u64) -> String {
     let days = tr_n!(days, "{count} day", "{count} days");
-    format!("{days} · {}", crate::ui::settings::storage::format_bytes(bytes))
+    format!(
+        "{days} · {}",
+        crate::ui::settings::storage::format_bytes(bytes)
+    )
 }
 
 // MARK: View
@@ -121,8 +124,7 @@ fn live_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Vec<O
             card(ui, |ui| {
                 let mut live = state.snapshot.live;
                 let label = tr!("Live");
-                if kit::switch(ui, &mut live, &label).clicked() && live != state.snapshot.live
-                {
+                if kit::switch(ui, &mut live, &label).clicked() && live != state.snapshot.live {
                     state.snapshot.live = live;
                     actions.push(OfflineAction::SetLive(live));
                 }
@@ -146,11 +148,7 @@ fn live_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Vec<O
     );
 }
 
-fn markets_section(
-    ui: &mut egui::Ui,
-    state: &mut OfflineState,
-    actions: &mut Vec<OfflineAction>,
-) {
+fn markets_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Vec<OfflineAction>) {
     section(
         ui,
         tr!("Markets to download"),
@@ -204,15 +202,16 @@ fn markets_section(
     );
 }
 
-fn download_section(
-    ui: &mut egui::Ui,
-    state: &mut OfflineState,
-    actions: &mut Vec<OfflineAction>,
-) {
+fn download_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Vec<OfflineAction>) {
     let progress = offline::download_progress();
     let running = progress.as_ref().is_some_and(|progress| progress.running);
     let stored_days: usize = state.snapshot.stored.iter().map(|(_, days, _)| *days).sum();
-    let stored_bytes: u64 = state.snapshot.stored.iter().map(|(_, _, bytes)| *bytes).sum();
+    let stored_bytes: u64 = state
+        .snapshot
+        .stored
+        .iter()
+        .map(|(_, _, bytes)| *bytes)
+        .sum();
     let selection = state.selection();
 
     section(
@@ -319,16 +318,15 @@ fn download_section(
                         .wrap(),
                     );
                 }
-                if let Some(report) = progress.as_ref().and_then(|progress| progress.report.as_ref())
+                if let Some(report) = progress
+                    .as_ref()
+                    .and_then(|progress| progress.report.as_ref())
                     && !running
                 {
                     ui.add_space(8.0);
                     let failed = report.days_failed();
                     let notice = if report.cancelled {
-                        tr!(
-                            "Stopped after {days} days.",
-                            days = report.days_written()
-                        )
+                        tr!("Stopped after {days} days.", days = report.days_written())
                     } else if failed == 0 {
                         tr!("Downloaded {days} days.", days = report.days_written())
                     } else {
@@ -424,13 +422,8 @@ fn exness_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Vec
                         path_line(ui, &path.display().to_string());
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            if kit::push_button(
-                                ui,
-                                None,
-                                platform::show_in_file_manager(),
-                                true,
-                            )
-                            .clicked()
+                            if kit::push_button(ui, None, platform::show_in_file_manager(), true)
+                                .clicked()
                             {
                                 actions.push(OfflineAction::RevealApiFile);
                             }

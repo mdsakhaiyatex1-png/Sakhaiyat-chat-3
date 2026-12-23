@@ -67,7 +67,10 @@ impl Art<'_> {
             Stroke::NONE,
         ));
         self.painter.line_segment(
-            [pos2(inner.left() + 7.0, tray + 3.0), pos2(inner.right() - 7.0, tray + 3.0)],
+            [
+                pos2(inner.left() + 7.0, tray + 3.0),
+                pos2(inner.right() - 7.0, tray + 3.0),
+            ],
             stroke,
         );
     }

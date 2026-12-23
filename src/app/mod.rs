@@ -659,13 +659,14 @@ impl eframe::App for DegenViewApp {
                     self.financials.close();
                     ctx.request_repaint();
                 } else {
-                    let sources = self.fundamentals.clone().map(|fundamentals| {
-                        financials::Sources {
-                            fundamentals,
-                            quotes: self.quote_book.clone(),
-                            coordinator: self.quote_coordinator.clone(),
-                        }
-                    });
+                    let sources =
+                        self.fundamentals
+                            .clone()
+                            .map(|fundamentals| financials::Sources {
+                                fundamentals,
+                                quotes: self.quote_book.clone(),
+                                coordinator: self.quote_coordinator.clone(),
+                            });
                     self.financials.show_inline(ui, sources);
                 }
             } else {

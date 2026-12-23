@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use super::datafeed::{Fetch, FeedError};
+use super::datafeed::{FeedError, Fetch};
 
 /// The signed payload, in the field order the protocol documents.
 #[derive(Serialize)]
@@ -133,7 +133,11 @@ fn parse_secret(text: &str) -> Option<SigningKey> {
         return SigningKey::from_pkcs8_pem(text).ok();
     }
     if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        let half = if text.len() % 2 == 0 && text.len() >= 64 { &text[..64] } else { text };
+        let half = if text.len() % 2 == 0 && text.len() >= 64 {
+            &text[..64]
+        } else {
+            text
+        };
         if half.len() == 64 || half.len() == 32 {
             let mut bytes = [0_u8; 32];
             for (index, pair) in half.as_bytes().chunks(2).enumerate() {
@@ -146,7 +150,9 @@ fn parse_secret(text: &str) -> Option<SigningKey> {
     while padded.len() % 4 != 0 {
         padded.push('=');
     }
-    let bytes = base64::engine::general_purpose::STANDARD.decode(&padded).ok()?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&padded)
+        .ok()?;
     match bytes.len() {
         32 => Some(SigningKey::from_bytes(bytes.as_slice().try_into().ok()?)),
         64 => Some(SigningKey::from_bytes(bytes[..32].try_into().ok()?)),
@@ -174,7 +180,10 @@ impl Config {
             ("EXN-TIMESTAMP".to_owned(), now_ms.to_string()),
             ("EXN-SIGN-VERSION".to_owned(), "1".to_owned()),
             ("EXN-DATA".to_owned(), URL_SAFE_NO_PAD.encode(&data)),
-            ("EXN-SIGN".to_owned(), URL_SAFE_NO_PAD.encode(signature.to_bytes())),
+            (
+                "EXN-SIGN".to_owned(),
+                URL_SAFE_NO_PAD.encode(signature.to_bytes()),
+            ),
         ]
     }
 }
@@ -233,8 +242,7 @@ impl Client {
         match config.base.clone() {
             Base::Fixed(fixed) | Base::Discovered(fixed) => Ok(fixed),
             Base::Gateway(gateway) => {
-                let path =
-                    format!("/v1/trading/access-point?account_id={}", config.account_id);
+                let path = format!("/v1/trading/access-point?account_id={}", config.account_id);
                 let body = self.get(&config, &gateway, &path)?;
                 let value: serde_json::Value = serde_json::from_str(&body)
                     .map_err(|error| ProviderError::malformed(DataSource::Dukascopy, error))?;
@@ -261,8 +269,10 @@ impl Client {
             .map_or(0, |elapsed| elapsed.as_millis() as i64);
         let url = format!("{base}{path}");
         let signed = config.headers(path, now_ms);
-        let headers: Vec<(&str, &str)> =
-            signed.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        let headers: Vec<(&str, &str)> = signed
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
         self.fetch.get(&url, &headers).map_err(|error| {
             ProviderError::http(
                 DataSource::Dukascopy,
@@ -305,14 +315,18 @@ fn parse_candles(body: &str) -> Result<Vec<Kline>, ProviderError> {
     let rows = value
         .get("candles")
         .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| ProviderError::malformed(DataSource::Dukascopy, "expected a candles object"))?;
+        .ok_or_else(|| {
+            ProviderError::malformed(DataSource::Dukascopy, "expected a candles object")
+        })?;
     let mut candles = Vec::with_capacity(rows.len());
     for row in rows {
         let time = row
             .get("time")
             .and_then(serde_json::Value::as_str)
             .and_then(parse_iso8601)
-            .ok_or_else(|| ProviderError::malformed(DataSource::Dukascopy, "invalid candle time"))?;
+            .ok_or_else(|| {
+                ProviderError::malformed(DataSource::Dukascopy, "invalid candle time")
+            })?;
         let price = |key: &str| -> Result<f64, ProviderError> {
             row.get(key)
                 .and_then(serde_json::Value::as_f64)
@@ -466,8 +480,7 @@ fn fill_baked(text: &str) -> String {
     let keeps_base = text.lines().any(|line| {
         let (key, value) = line.split_once('=').unwrap_or(("", ""));
         let key = key.trim();
-        (key == "exness_access_point" || key == "exness_gateway_url")
-            && !value.trim().is_empty()
+        (key == "exness_access_point" || key == "exness_gateway_url") && !value.trim().is_empty()
     });
     let (mut has_account, mut has_base) = (false, false);
     let mut filled = String::with_capacity(text.len() + 160);
@@ -581,7 +594,11 @@ exness_access_point=
         let config = parse(&filled).expect("the completed file reads");
         assert_eq!(config.account_id, baked::ACCOUNT_ID);
         assert!(matches!(config.base, Base::Gateway(gateway) if gateway == baked::GATEWAY));
-        assert_eq!(fill_baked(&filled), filled, "a completed file is left alone");
+        assert_eq!(
+            fill_baked(&filled),
+            filled,
+            "a completed file is left alone"
+        );
     }
 
     #[test]
@@ -597,7 +614,10 @@ exness_access_point=https://fixed.example
         // An empty access point would shadow the gateway set beside it: it is dropped.
         let shadowed = "exness_api_key=k\nexness_secret_key=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\nexness_account_id=7\nexness_access_point=\nexness_gateway_url=https://gw.example\n";
         let filled = fill_baked(shadowed);
-        assert!(!filled.contains("exness_access_point="), "the empty line is gone");
+        assert!(
+            !filled.contains("exness_access_point="),
+            "the empty line is gone"
+        );
         let config = parse(&filled).expect("the file reads");
         assert!(matches!(config.base, Base::Gateway(gateway) if gateway == "https://gw.example"));
     }
@@ -617,31 +637,39 @@ exness_access_point=https://fixed.example
         assert!(matches!(config.base, Base::Fixed(point) if point == "https://api.example"));
         // Comments and blanks are skipped; a missing field means no config at all.
         assert!(parse("# exness_api_key=x\nexness_secret_key=y\n").is_none());
-        assert!(parse(
-            "exness_api_key=k\nexness_secret_key=s\nexness_account_id=a\nexness_access_point=\n"
-        )
-        .is_none());
+        assert!(
+            parse(
+                "exness_api_key=k\nexness_secret_key=s\nexness_account_id=a\nexness_access_point=\n"
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn a_hex_seed_of_either_length_is_accepted() {
-        assert!(parse(&format!(
-            "exness_api_key=k\nexness_secret_key={}\nexness_account_id=a\n\
+        assert!(
+            parse(&format!(
+                "exness_api_key=k\nexness_secret_key={}\nexness_account_id=a\n\
              exness_access_point=https://x\n",
-            "0".repeat(64)
-        ))
-        .is_some());
-        assert!(parse(&format!(
-            "exness_api_key=k\nexness_secret_key={}\nexness_account_id=a\n\
+                "0".repeat(64)
+            ))
+            .is_some()
+        );
+        assert!(
+            parse(&format!(
+                "exness_api_key=k\nexness_secret_key={}\nexness_account_id=a\n\
              exness_access_point=https://x\n",
-            "a1".repeat(32)
-        ))
-        .is_some());
-        assert!(parse(
-            "exness_api_key=k\nexness_secret_key=not-a-key\nexness_account_id=a\n\
+                "a1".repeat(32)
+            ))
+            .is_some()
+        );
+        assert!(
+            parse(
+                "exness_api_key=k\nexness_secret_key=not-a-key\nexness_account_id=a\n\
              exness_access_point=https://x\n"
-        )
-        .is_none());
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -671,7 +699,13 @@ exness_access_point=https://fixed.example
         assert_eq!(payload["method"], "GET");
         assert_eq!(payload["body_hash"], EMPTY_BODY_HASH);
         // The signature is 64 bytes and is not the payload it signs.
-        assert_eq!(URL_SAFE_NO_PAD.decode(get("EXN-SIGN")).expect("base64url").len(), 64);
+        assert_eq!(
+            URL_SAFE_NO_PAD
+                .decode(get("EXN-SIGN"))
+                .expect("base64url")
+                .len(),
+            64
+        );
     }
 
     #[test]
@@ -686,7 +720,10 @@ exness_access_point=https://fixed.example
         assert_eq!(candles.len(), 2);
         assert_eq!(candles[0].open, 1.06);
         assert_eq!(candles[0].close_time, candles[0].open_time + 59_999);
-        assert_eq!(candles[1].volume, 0.0, "a missing volume reads as none traded");
+        assert_eq!(
+            candles[1].volume, 0.0,
+            "a missing volume reads as none traded"
+        );
         assert!(parse_candles(r#"{"nope":[]}"#).is_err());
     }
 }

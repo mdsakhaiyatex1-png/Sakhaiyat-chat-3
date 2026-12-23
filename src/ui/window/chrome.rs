@@ -454,7 +454,10 @@ pub fn android_modal_header(ui: &mut Ui, title: &str) -> bool {
                 (rect.width() - 108.0).max(60.0),
             );
             ui.painter().galley(
-                pos2(rect.left() + 14.0, rect.center().y - title_galley.size().y / 2.0),
+                pos2(
+                    rect.left() + 14.0,
+                    rect.center().y - title_galley.size().y / 2.0,
+                ),
                 title_galley,
                 Color32::WHITE,
             );
@@ -471,11 +474,7 @@ pub fn android_modal_header(ui: &mut Ui, title: &str) -> bool {
                 pos2(rect.right() - 10.0 - button_w / 2.0, rect.center().y),
                 vec2(button_w, 30.0),
             );
-            let response = ui.interact(
-                button_rect,
-                Id::new("android_modal_close"),
-                Sense::click(),
-            );
+            let response = ui.interact(button_rect, Id::new("android_modal_close"), Sense::click());
             let response = crate::ui::accessibility::label(response, tr!("Close"));
             let bg = if response.is_pointer_button_down_on() {
                 crate::ui::kit::primary(0.14)

@@ -137,16 +137,14 @@ fn fetch_day(
         Err(datafeed::FeedError::Missing) => datafeed::EMPTY_DAY.to_owned(),
         Err(error) => return Err(datafeed::provider_error(error)),
     };
-    store
-        .write_day(symbol, day_ms, &body)
-        .map_err(|error| {
-            ProviderError::new(
-                degenview_market_core::DataSource::Dukascopy,
-                degenview_market::error::ErrorKind::Transport(
-                    degenview_market::ports::http::Error::Network(error.to_string()),
-                ),
-            )
-        })?;
+    store.write_day(symbol, day_ms, &body).map_err(|error| {
+        ProviderError::new(
+            degenview_market_core::DataSource::Dukascopy,
+            degenview_market::error::ErrorKind::Transport(
+                degenview_market::ports::http::Error::Network(error.to_string()),
+            ),
+        )
+    })?;
     Ok(body.len() as u64)
 }
 
@@ -158,7 +156,10 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     fn temp_store(name: &str) -> (Store, std::path::PathBuf) {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let root = std::env::temp_dir().join(format!("offline-job-{name}-{nanos}"));
         let _ = std::fs::remove_dir_all(&root);
         (Store::at(root.clone()), root)
@@ -178,7 +179,10 @@ mod tests {
             &store,
             &fetch,
             &cancel,
-            &|progress| seen.borrow_mut().push((progress.days_done, progress.days_total)),
+            &|progress| {
+                seen.borrow_mut()
+                    .push((progress.days_done, progress.days_total))
+            },
             DAY + 86_400_000,
             Duration::ZERO,
         );
@@ -188,14 +192,20 @@ mod tests {
         let (days, bytes) = store.stats("EURUSD");
         assert_eq!(days, 365);
         assert!(bytes > 0);
-        assert!(store.read_day("EURUSD", DAY + 86_400_000 - 365 * 86_400_000).is_none());
+        assert!(
+            store
+                .read_day("EURUSD", DAY + 86_400_000 - 365 * 86_400_000)
+                .is_none()
+        );
         let _ = root;
     }
 
     #[test]
     fn days_already_held_are_not_fetched_again() {
         let (store, root) = temp_store("resume");
-        store.write_day("XAUUSD", DAY, datafeed::EMPTY_DAY).expect("written");
+        store
+            .write_day("XAUUSD", DAY, datafeed::EMPTY_DAY)
+            .expect("written");
         let feed = Arc::new(FakeFeed::default());
         let fetch: Arc<dyn Fetch> = feed.clone();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -235,7 +245,10 @@ mod tests {
             DAY,
             Duration::ZERO,
         );
-        assert_eq!(report.symbols[0].days_written, 365, "the marker counts as handled");
+        assert_eq!(
+            report.symbols[0].days_written, 365,
+            "the marker counts as handled"
+        );
         assert_eq!(
             store.read_day("EURUSD", DAY).expect("the day"),
             datafeed::EMPTY_DAY
@@ -309,7 +322,11 @@ mod tests {
             DAY,
             Duration::ZERO,
         );
-        let order: Vec<&str> = report.symbols.iter().map(|entry| entry.symbol.as_str()).collect();
+        let order: Vec<&str> = report
+            .symbols
+            .iter()
+            .map(|entry| entry.symbol.as_str())
+            .collect();
         assert_eq!(order, ["XAUUSD", "EURUSD"]);
         let _ = root;
     }

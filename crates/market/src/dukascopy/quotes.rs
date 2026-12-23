@@ -18,7 +18,10 @@ impl QuoteSource for Dukascopy {
         let mut quotes = HashMap::new();
         for request in requests {
             let id = request.symbol.as_str();
-            if !super::search::INSTRUMENTS.iter().any(|market| market.id == id) {
+            if !super::search::INSTRUMENTS
+                .iter()
+                .any(|market| market.id == id)
+            {
                 continue;
             }
             if let Some(quote) = self.history.quote(id, now) {

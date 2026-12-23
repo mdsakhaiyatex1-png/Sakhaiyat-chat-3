@@ -129,7 +129,11 @@ pub(super) fn show_inline(ui: &mut egui::Ui, env: &AlertsWindowEnv) {
 }
 
 #[cfg(target_os = "android")]
-pub(super) fn close_inline(window: &AlertsWindow, store: &SharedStore, alert_host: &Arc<Mutex<AlertHost>>) {
+pub(super) fn close_inline(
+    window: &AlertsWindow,
+    store: &SharedStore,
+    alert_host: &Arc<Mutex<AlertHost>>,
+) {
     window.open.store(false, Ordering::Release);
     if let Ok(store) = store.lock()
         && let Ok(mut host) = alert_host.lock()
@@ -154,8 +158,8 @@ fn show(ui: &mut egui::Ui, env: &AlertsWindowEnv) {
     }
     let store = lock(&env.store);
     if let Ok(mut host) = env.alert_host.lock() {
-        let focused =
-            cfg!(target_os = "android") || ui.input(|input| input.viewport().focused.unwrap_or(false));
+        let focused = cfg!(target_os = "android")
+            || ui.input(|input| input.viewport().focused.unwrap_or(false));
         host.set_alerts_window_active(focused, &store, now_ms());
     }
     let mut window = lock(&env.window.state);

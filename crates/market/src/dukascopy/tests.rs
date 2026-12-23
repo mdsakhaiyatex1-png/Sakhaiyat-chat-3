@@ -4,9 +4,9 @@
 use super::Dukascopy;
 use crate::error::{ErrorKind, ProviderError};
 use crate::ports::fakes::{FakeHistory, Rig};
+use crate::venue::Venue;
 use crate::venue::candles::{CandleRequest, CandleSource, Span, TAIL_LIMIT};
 use crate::venue::quotes::{QuoteRequest, QuoteSource};
-use crate::venue::Venue;
 use degenview_market_core::market::quote::{SourceQuote, VolumeKind};
 use degenview_market_core::{DataSource, Kline, Timeframe, VenueSymbol};
 
@@ -40,10 +40,7 @@ fn it_serves_ranges_and_prices_but_no_socket() {
 #[test]
 fn every_supported_market_is_found_by_search_without_a_request() {
     let rig = Rig::new();
-    let hits = venue(&rig)
-        .search()
-        .search_tickers("eur")
-        .expect("search");
+    let hits = venue(&rig).search().search_tickers("eur").expect("search");
     let symbols: Vec<&str> = hits.hits.iter().map(|hit| hit.symbol.as_str()).collect();
     assert!(symbols.contains(&"EURUSD"), "{symbols:?}");
     assert!(symbols.contains(&"EURGBP"), "{symbols:?}");
@@ -56,8 +53,10 @@ fn every_supported_market_is_found_by_search_without_a_request() {
 fn a_page_of_candles_comes_from_the_history_port() {
     let rig = Rig::new();
     let noon = Rig::NOON;
-    rig.history
-        .set_candles("EURUSD", (0..10).map(|i| candle(noon - i * 60_000)).collect());
+    rig.history.set_candles(
+        "EURUSD",
+        (0..10).map(|i| candle(noon - i * 60_000)).collect(),
+    );
     let symbol = VenueSymbol::new(DataSource::Dukascopy, "EURUSD");
     let candles = venue(&rig)
         .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::MINUTE_1, 5))
@@ -82,10 +81,17 @@ fn a_tail_request_is_a_small_page_of_the_newest() {
     );
     let symbol = VenueSymbol::new(DataSource::Dukascopy, "XAUUSD");
     let candles = venue(&rig)
-        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::MINUTE_1, TAIL_LIMIT as usize))
+        .fetch_candles(&CandleRequest::latest(
+            &symbol,
+            Timeframe::MINUTE_1,
+            TAIL_LIMIT as usize,
+        ))
         .expect("candles");
     assert_eq!(candles.len(), TAIL_LIMIT as usize);
-    assert_eq!(candles[0].open_time, noon - (TAIL_LIMIT as i64 - 1) * 60_000);
+    assert_eq!(
+        candles[0].open_time,
+        noon - (TAIL_LIMIT as i64 - 1) * 60_000
+    );
 }
 
 #[test]
@@ -95,9 +101,12 @@ fn a_timeframe_no_fold_reaches_is_refused_without_a_page() {
     let error = venue(&rig)
         .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::SECOND_1, 10))
         .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Unsupported {
-        timeframe: Timeframe::SECOND_1
-    });
+    assert_eq!(
+        error.kind,
+        ErrorKind::Unsupported {
+            timeframe: Timeframe::SECOND_1
+        }
+    );
     assert!(rig.history.asked().is_empty());
 }
 
@@ -135,7 +144,8 @@ use degenview_market_core::exchange::Market;
 #[test]
 fn a_failed_page_is_the_answer() {
     let rig = Rig::new();
-    rig.history.fail_with(DataSource::Dukascopy, ErrorKind::NoData);
+    rig.history
+        .fail_with(DataSource::Dukascopy, ErrorKind::NoData);
     let symbol = VenueSymbol::new(DataSource::Dukascopy, "EURUSD");
     let error = venue(&rig)
         .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::MINUTE_1, 5))
@@ -164,7 +174,11 @@ fn a_between_span_pages_back_through_the_port() {
         .expect("candles");
     assert_eq!(candles.len(), 50);
     assert_eq!(candles[49].open_time, noon, "the end of the range is open");
-    assert!(candles.windows(2).all(|pair| pair[0].open_time < pair[1].open_time));
+    assert!(
+        candles
+            .windows(2)
+            .all(|pair| pair[0].open_time < pair[1].open_time)
+    );
     let asked = rig.history.asked();
     assert!(asked.iter().any(|(_, _, _, before)| before.is_some()));
 }

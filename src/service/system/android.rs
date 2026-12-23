@@ -188,7 +188,9 @@ fn ime_difference(raw_input: &mut egui::RawInput, last: &mut String, text: &str)
         if !inserted.is_empty() {
             raw_input
                 .events
-                .push(egui::Event::Ime(egui::ImeEvent::Commit(inserted.to_owned())));
+                .push(egui::Event::Ime(egui::ImeEvent::Commit(
+                    inserted.to_owned(),
+                )));
         }
     } else if last.starts_with(text) {
         let removed = last[text.len()..].chars().count();
@@ -223,10 +225,7 @@ fn apply_paths(home: &Path, data: &Path, cache: &Path, downloads: &Path) {
             std::env::set_var("XDG_CACHE_HOME", cache);
         }
         if std::env::var_os(crate::paths::CACHE_DIR_ENV).is_none_or(|v| v.is_empty()) {
-            std::env::set_var(
-                crate::paths::CACHE_DIR_ENV,
-                cache.join("es.nico.degenview"),
-            );
+            std::env::set_var(crate::paths::CACHE_DIR_ENV, cache.join("es.nico.degenview"));
         }
     }
 }

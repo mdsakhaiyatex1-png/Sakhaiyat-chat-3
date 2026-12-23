@@ -360,7 +360,7 @@ impl SettingsHost {
     /// file's state — the store's folder walk is off the UI thread's patience only because it
     /// runs once a second, not once a frame.
     fn refresh_offline(&mut self, store: &Store) {
-        use crate::ui::settings::offline::{Snapshot, OfflineState};
+        use crate::ui::settings::offline::{OfflineState, Snapshot};
         if !self.state.offline.loaded {
             let saved: Vec<String> = store
                 .setting(crate::ui::settings::offline::MARKETS_KEY)
