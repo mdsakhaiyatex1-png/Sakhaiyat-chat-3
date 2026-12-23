@@ -7,7 +7,7 @@ use crate::model::chart::sync::SyncHub;
 use crate::model::tab::link::LinkColor;
 use crate::model::tab::title::{MAX_CUSTOM_TITLE_CHARS, TabChart};
 use crate::model::watchlist::WatchlistInstrument;
-use crate::model::{BuiltIn, ChartColumn, ChartSyncSettings, Drawing, DrawingCommand, Tool};
+use crate::model::{BuiltIn, ChartColumn, ChartSyncSettings, Drawing, DrawingCommand};
 use crate::service::live::LiveFeed;
 use crate::service::watchlist_quotes::{WatchlistQuoteBook, WatchlistQuoteCoordinator};
 use crate::store::SharedStore;
@@ -258,19 +258,7 @@ impl ChartWorkspace {
             self.symbol_picker.close();
             return true;
         }
-        if self.tools.properties.is_some() {
-            self.tools.properties = None;
-            return true;
-        }
-        if self.tools.confirm_remove.is_some() {
-            self.tools.confirm_remove = None;
-            return true;
-        }
-        if self.tools.zoom_armed || self.tools.active != Tool::Cursor {
-            self.tools.put_down();
-            return true;
-        }
-        false
+        self.tools.back_pressed()
     }
 
     /// Whether [`Self::back_pressed`] would close something — the same layers, without
@@ -278,12 +266,7 @@ impl ChartWorkspace {
     /// back button should leave the app instead.
     #[cfg(target_os = "android")]
     pub fn can_go_back(&self) -> bool {
-        self.indicator_picker.is_open()
-            || self.symbol_picker.is_open()
-            || self.tools.properties.is_some()
-            || self.tools.confirm_remove.is_some()
-            || self.tools.zoom_armed
-            || self.tools.active != Tool::Cursor
+        self.indicator_picker.is_open() || self.symbol_picker.is_open() || self.tools.can_go_back()
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -134,6 +134,33 @@ impl DrawingTools {
         held
     }
 
+    /// The system back button's step in the drawings: an open dialog closes first — the
+    /// properties sheet, the remove-all confirmation — then whatever holds the pointer.
+    /// Reports whether it closed something. Only the phone has that button.
+    #[cfg(target_os = "android")]
+    pub(in crate::workspace) fn back_pressed(&mut self) -> bool {
+        if self.properties.is_some() {
+            self.properties = None;
+            return true;
+        }
+        if self.confirm_remove.is_some() {
+            self.confirm_remove = None;
+            return true;
+        }
+        self.put_down()
+    }
+
+    /// Whether [`Self::back_pressed`] would close something — the same layers, without
+    /// touching them, so the phone knows a press has somewhere to go before it decides the
+    /// back button should leave the app instead.
+    #[cfg(target_os = "android")]
+    pub(in crate::workspace) fn can_go_back(&self) -> bool {
+        self.properties.is_some()
+            || self.confirm_remove.is_some()
+            || self.zoom_armed
+            || self.active != Tool::Cursor
+    }
+
     /// Esc steps back one level: what holds the pointer first (Zoom In or the armed tool), then a
     /// cursor of the moment (Demonstration, the Eraser) back to the resting one, then the
     /// selection.
