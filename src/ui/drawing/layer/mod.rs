@@ -56,8 +56,10 @@ pub(in crate::ui) use text::TextMeasure;
 
 /// Brush samples closer than this (px) to the previous one are dropped.
 const BRUSH_MIN_STEP: f32 = 1.5;
-/// A drag shorter than this (px) starts a click-move-click draft instead.
-const MIN_DRAG: f32 = 4.0;
+/// A drag must travel at least this far (px) to place an anchor: a shorter slide is a
+/// finger merely touching the plot, and a touch places nothing — the first anchor waits
+/// for a click, later ones for a click or a drag that really travels.
+const MIN_DRAG: f32 = 64.0;
 /// A drawing whose anchors all lie within this many px of its first is not made.
 const MIN_EXTENT: f32 = 2.0;
 /// A click this near (px) the first vertex of an open shape closes it.
@@ -427,8 +429,9 @@ struct Draft {
     rubber: Anchor,
     /// The button is held from the press that began this draft.
     dragging: bool,
-    /// How many anchors there were when the current press began.
-    placed_at_press: usize,
+    /// Where this drag's button went down. A drag that ends near it is a touch, not a
+    /// gesture, and places nothing.
+    press: Pos2,
 }
 
 /// A placed drawing being moved or reshaped. Every drawing it touches commits together, so a
@@ -735,8 +738,10 @@ impl DrawingLayer {
             let began = press.filter(|point| plot.contains(*point));
             if let Some(point) = began {
                 self.begin_drag(point, modifiers, frame, proj);
-            } else if matches!(&self.gesture, Some(Gesture::Draft(_))) {
-                self.begin_press_in_draft();
+            } else if matches!(&self.gesture, Some(Gesture::Draft(_)))
+                && let Some(point) = press
+            {
+                self.begin_press_in_draft(point);
             }
         }
         if response.dragged_by(primary)
@@ -902,7 +907,7 @@ impl DrawingLayer {
     ) {
         if let Some(Gesture::Draft(_)) = &self.gesture {
             // A press while a draft waits for its next anchor: the anchor lands at release.
-            self.begin_press_in_draft();
+            self.begin_press_in_draft(press);
             return;
         }
         if frame.tool == Tool::Cursor {
@@ -956,7 +961,7 @@ impl DrawingLayer {
             placed: vec![anchor],
             rubber: anchor,
             dragging: true,
-            placed_at_press: 0,
+            press,
         }));
     }
 
@@ -972,10 +977,10 @@ impl DrawingLayer {
         ends
     }
 
-    fn begin_press_in_draft(&mut self) {
+    fn begin_press_in_draft(&mut self, press: Pos2) {
         if let Some(Gesture::Draft(draft)) = &mut self.gesture {
             draft.dragging = true;
-            draft.placed_at_press = draft.placed.len();
+            draft.press = press;
         }
     }
 
@@ -1055,9 +1060,16 @@ impl DrawingLayer {
                     self.commit_draft(draft, false, frame, proj);
                     return;
                 }
+                // A drag that ends where it began is a finger merely sliding over the
+                // plot: it places nothing — the first anchor waits for a click, later
+                // ones wait for a click or for a drag that really travels (`MIN_DRAG`).
+                let slid = at.is_some_and(|at| draft.press.distance(at) >= MIN_DRAG);
                 if placement == Placement::Single {
-                    // Pressed and let go (with a wobble): the anchor is where it was pressed.
-                    self.commit_draft(draft, false, frame, proj);
+                    if slid {
+                        self.commit_draft(draft, false, frame, proj);
+                    } else {
+                        self.gesture = None;
+                    }
                     return;
                 }
                 let first = draft.placed.first().map(|anchor| proj.point(*anchor));
@@ -1065,15 +1077,7 @@ impl DrawingLayer {
                     let point = constrained(tool, first, point, modifiers.shift);
                     Self::anchor_for(tool, point, modifiers, frame, proj)
                 });
-                let fresh = draft.placed_at_press == 0;
-                let dragged_far = fresh
-                    && release.is_some_and(|anchor| {
-                        let origin = proj.point(draft.placed[0]);
-                        origin.distance(proj.point(anchor)) >= MIN_DRAG
-                    });
-                if let Some(anchor) = release
-                    && (dragged_far || !fresh)
-                {
+                if slid && let Some(anchor) = release {
                     draft.placed.push(anchor);
                 }
                 draft.rubber = release.unwrap_or(draft.rubber);
@@ -1199,7 +1203,7 @@ impl DrawingLayer {
                     placed: vec![anchor],
                     rubber: anchor,
                     dragging: false,
-                    placed_at_press: 0,
+                    press: point,
                 };
                 match tool.spec().placement {
                     // One click is the whole gesture for a dot and for a marker.
@@ -1738,7 +1742,7 @@ impl DrawingLayer {
             placed: vec![at],
             rubber: at,
             dragging: false,
-            placed_at_press: 0,
+            press: at,
         };
         self.commit_draft(draft, false, frame, proj);
     }

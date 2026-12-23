@@ -1432,6 +1432,32 @@ fn a_barely_moved_two_point_press_is_a_click_not_a_collapsed_shape() {
     assert_eq!(rig.undo_steps, 0);
 }
 
+#[test]
+fn a_touch_that_slides_places_nothing() {
+    // A finger that touches and slides across the plot is not a gesture: the first
+    // anchor waits for a click instead of landing where the finger happened to press.
+    let mut rig = Rig::with_tool(Tool::TrendLine);
+    rig.drag(POINTS[0], POINTS[0] + vec2(30.0, 12.0));
+    assert!(
+        rig.layer.claims_drag(),
+        "the touch leaves the draft waiting"
+    );
+    assert_eq!(rig.drawings.len(), 0);
+    // A slide inside an open draft adds no anchor either — only a click does.
+    rig.drag(POINTS[1], POINTS[1] + vec2(-20.0, 15.0));
+    assert!(rig.layer.claims_drag(), "the second touch adds nothing");
+    assert_eq!(rig.drawings.len(), 0);
+    // A click still places the next anchor precisely.
+    rig.click(POINTS[2]);
+    assert_eq!(rig.drawings.len(), 1, "the click completes the line");
+    // And a drag that really travels lands the far end where it is released.
+    let mut dragged = Rig::with_tool(Tool::TrendLine);
+    dragged.drag(POINTS[0], POINTS[0] + vec2(30.0, 12.0));
+    dragged.drag(POINTS[1], POINTS[1] + vec2(120.0, 60.0));
+    assert_eq!(dragged.drawings.len(), 1, "a real drag places the far end");
+    assert!(dragged.layer.gesture.is_none());
+}
+
 // MARK: Screen shapes
 
 #[test]

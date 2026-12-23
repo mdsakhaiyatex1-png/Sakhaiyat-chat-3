@@ -1,0 +1,1 @@
+fixed: A touch that slides across the chart no longer places drawing points — a click lands the first point where you tapped, a real drag lands the far end where you released, and a finished drawing stays put until the tool is picked up again
