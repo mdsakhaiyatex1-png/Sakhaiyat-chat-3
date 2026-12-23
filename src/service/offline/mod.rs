@@ -126,10 +126,12 @@ pub fn set_live(on: bool) {
     write_live_file(on);
 }
 
+#[cfg(not(test))]
 fn live_file() -> Option<PathBuf> {
     Some(crate::paths::data_dir()?.join("offline").join("live"))
 }
 
+#[cfg(not(test))]
 fn read_live_file() -> Option<bool> {
     let text = std::fs::read_to_string(live_file()?).ok()?;
     match text.trim() {
@@ -139,6 +141,7 @@ fn read_live_file() -> Option<bool> {
     }
 }
 
+#[cfg(not(test))]
 fn write_live_file(on: bool) {
     if let Some(path) = live_file()
         && let Some(parent) = path.parent()
@@ -213,12 +216,12 @@ impl HistoryService {
         let window_start = (end - limit as i64 * MINUTE_MS).max(cap);
         let today = now_ms.div_euclid(DAY_MS) * DAY_MS;
         if live() && end > today {
-            self.refresh(&instrument, now_ms);
+            self.refresh(instrument, now_ms);
         }
-        let mut rows = self.store.read_window(&instrument.id, window_start, end)?;
+        let mut rows = self.store.read_window(instrument.id, window_start, end)?;
         if live() {
-            for day in self.store.missing_days(&instrument.id, window_start, end) {
-                match self.fetch_day(&instrument, day, now_ms) {
+            for day in self.store.missing_days(instrument.id, window_start, end) {
+                match self.fetch_day(instrument, day, now_ms) {
                     Ok(body) => rows.extend(datafeed::decode_day(&body, day)?),
                     // A date before the instrument listed: the marker is written, no candles.
                     Err(FeedError::Missing) => {}
@@ -266,7 +269,7 @@ impl HistoryService {
     pub fn quote(&self, symbol: &str, now_ms: i64) -> Option<SourceQuote> {
         let instrument = instrument_of(symbol).ok()?;
         if live() {
-            self.refresh(&instrument, now_ms);
+            self.refresh(instrument, now_ms);
         }
         let today = now_ms.div_euclid(DAY_MS) * DAY_MS;
         let mut newest: Option<Kline> = None;
@@ -275,7 +278,7 @@ impl HistoryService {
         // A week back is enough: the weekend sits between two trading days, and a holiday
         // between two more, but a whole week without a trade means there is no quote.
         for _ in 0..8 {
-            if let Some(body) = self.store.read_day(&instrument.id, day)
+            if let Some(body) = self.store.read_day(instrument.id, day)
                 && let Ok(candles) = datafeed::decode_day(&body, day)
                 && let Some(last) = candles.last()
             {
@@ -320,7 +323,7 @@ impl HistoryService {
         if self.exness.config().is_some()
             && let Ok(candles) =
                 self.exness
-                    .candles(&instrument.id, now_ms - TAIL_OVERLAY_MS, now_ms + 1)
+                    .candles(instrument.id, now_ms - TAIL_OVERLAY_MS, now_ms + 1)
         {
             tail.exness = candles;
         }
@@ -338,19 +341,19 @@ impl HistoryService {
         day_ms: i64,
         now_ms: i64,
     ) -> Result<String, FeedError> {
-        let url = datafeed::day_url(&instrument.id, day_ms, now_ms);
+        let url = datafeed::day_url(instrument.id, day_ms, now_ms);
         let body = match self.fetch.get(&url, &datafeed::headers()) {
             Ok(body) => body,
             Err(FeedError::Missing) => {
                 let _ = self
                     .store
-                    .write_day(&instrument.id, day_ms, datafeed::EMPTY_DAY);
+                    .write_day(instrument.id, day_ms, datafeed::EMPTY_DAY);
                 return Err(FeedError::Missing);
             }
             Err(error) => return Err(error),
         };
         self.store
-            .write_day(&instrument.id, day_ms, &body)
+            .write_day(instrument.id, day_ms, &body)
             .map_err(|error| FeedError::Network(error.to_string()))?;
         Ok(body)
     }
@@ -364,11 +367,6 @@ impl HistoryService {
     /// The markets with days and bytes stored, as the page shows them.
     pub fn stored(&self) -> Vec<(String, usize, u64)> {
         self.store.all_stats()
-    }
-
-    /// The bytes the whole store takes.
-    pub fn stored_bytes(&self) -> u64 {
-        self.stored().iter().map(|(_, _, bytes)| *bytes).sum()
     }
 
     /// Reads the `api` file again at the next look — after the page writes it.

@@ -106,6 +106,8 @@ mod platform {
     }
 
     pub fn offset(epoch_secs: i64) -> i64 {
+        // On LP64 the conversion never fails, but the else keeps the ILP32 case right.
+        #[allow(irrefutable_let_patterns)]
         let Ok(raw_time) = c_long::try_from(epoch_secs) else {
             return 0;
         };

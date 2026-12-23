@@ -62,19 +62,19 @@ enum Base {
 /// Where the `api` file may be, in the order it is looked for.
 pub fn candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if let Ok(from_env) = std::env::var("DEGENVIEW_API_FILE") {
-        if !from_env.is_empty() {
-            paths.push(PathBuf::from(from_env));
-        }
+    if let Ok(from_env) = std::env::var("DEGENVIEW_API_FILE")
+        && !from_env.is_empty()
+    {
+        paths.push(PathBuf::from(from_env));
     }
     paths.push(PathBuf::from("api"));
     if let Some(data) = crate::paths::data_dir() {
         paths.push(data.join("api"));
     }
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.is_empty() {
-            paths.push(PathBuf::from(home).join("Downloads").join("api"));
-        }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        paths.push(PathBuf::from(home).join("Downloads").join("api"));
     }
     paths
 }
@@ -133,7 +133,7 @@ fn parse_secret(text: &str) -> Option<SigningKey> {
         return SigningKey::from_pkcs8_pem(text).ok();
     }
     if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        let half = if text.len() % 2 == 0 && text.len() >= 64 {
+        let half = if text.len().is_multiple_of(2) && text.len() >= 64 {
             &text[..64]
         } else {
             text
@@ -147,7 +147,7 @@ fn parse_secret(text: &str) -> Option<SigningKey> {
         }
     }
     let mut padded = text.replace('-', "+").replace('_', "/");
-    while padded.len() % 4 != 0 {
+    while !padded.len().is_multiple_of(4) {
         padded.push('=');
     }
     let bytes = base64::engine::general_purpose::STANDARD

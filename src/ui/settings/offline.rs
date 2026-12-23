@@ -84,15 +84,6 @@ impl OfflineState {
 
 // MARK: Pure labels
 
-/// "730 days · 18.4 MB" for one stored market.
-pub fn stored_label(days: usize, bytes: u64) -> String {
-    let days = tr_n!(days, "{count} day", "{count} days");
-    format!(
-        "{days} · {}",
-        crate::ui::settings::storage::format_bytes(bytes)
-    )
-}
-
 // MARK: View
 
 pub fn body(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Vec<OfflineAction>) {
@@ -124,7 +115,7 @@ fn live_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Vec<O
             card(ui, |ui| {
                 let mut live = state.snapshot.live;
                 let label = tr!("Live");
-                if kit::switch(ui, &mut live, &label).clicked() && live != state.snapshot.live {
+                if kit::switch(ui, &mut live, label).clicked() && live != state.snapshot.live {
                     state.snapshot.live = live;
                     actions.push(OfflineAction::SetLive(live));
                 }
@@ -371,7 +362,7 @@ fn exness_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Vec
                         );
                     }
                     Some(FileStatus::Missing) => {
-                        status_message(ui, &tr!("No api file found."), true);
+                        status_message(ui, tr!("No api file found."), true);
                         ui.add_space(8.0);
                         if kit::push_button(ui, Some(Icon::DocText), tr!("Create api file"), true)
                             .clicked()
@@ -392,7 +383,7 @@ fn exness_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Vec
                         );
                     }
                     Some(FileStatus::Unreadable(path)) => {
-                        status_message(ui, &tr!("The api file could not be read."), true);
+                        status_message(ui, tr!("The api file could not be read."), true);
                         ui.add_space(4.0);
                         path_line(ui, &path.display().to_string());
                     }
@@ -404,19 +395,19 @@ fn exness_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut Vec
                     }) => {
                         let ready = *has_key && *has_account && *has_base;
                         if ready {
-                            status_message(ui, &tr!("Keys found. The live tail is ready."), false);
+                            status_message(ui, tr!("Keys found. The live tail is ready."), false);
                         } else {
-                            status_message(ui, &tr!("The api file is not complete yet."), true);
+                            status_message(ui, tr!("The api file is not complete yet."), true);
                         }
                         ui.add_space(6.0);
                         if !*has_key {
-                            missing_line(ui, &tr!("Exness API key"));
+                            missing_line(ui, tr!("Exness API key"));
                         }
                         if !*has_account {
-                            missing_line(ui, &tr!("Exness account id"));
+                            missing_line(ui, tr!("Exness account id"));
                         }
                         if !*has_base {
-                            missing_line(ui, &tr!("Exness access point"));
+                            missing_line(ui, tr!("Exness access point"));
                         }
                         ui.add_space(6.0);
                         path_line(ui, &path.display().to_string());

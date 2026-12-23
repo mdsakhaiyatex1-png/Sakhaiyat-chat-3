@@ -34,10 +34,6 @@ impl Store {
         }
     }
 
-    pub fn root(&self) -> Option<&Path> {
-        self.root.as_deref()
-    }
-
     /// The file holding `day_ms`'s minutes of `symbol`, when the store has a folder.
     fn path(&self, symbol: &str, day_ms: i64) -> Option<PathBuf> {
         let root = self.root.as_ref()?;
@@ -196,12 +192,6 @@ fn day_ms_of(path: &Path) -> Option<i64> {
         .parse()
         .ok()?;
     Some(degenview_market_core::calendar::days_from_civil(year, month, day) * 86_400_000)
-}
-
-/// The marker a day the market never opened is remembered by, so it is not fetched again.
-#[cfg(test)]
-pub(crate) fn empty_day() -> &'static str {
-    EMPTY_DAY
 }
 
 impl Default for Store {

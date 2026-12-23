@@ -88,7 +88,7 @@ fn live_guard() -> LiveOff {
     LiveOff(guard, previous)
 }
 
-struct LiveOff(MutexGuard<'static, ()>, bool);
+struct LiveOff(#[allow(dead_code)] MutexGuard<'static, ()>, bool);
 
 impl Drop for LiveOff {
     fn drop(&mut self) {
@@ -143,6 +143,7 @@ fn with_live_off_the_store_answers_and_nothing_is_asked_for() {
 #[test]
 fn a_day_the_store_is_missing_is_filled_from_the_datafeed() {
     let _guard = live_guard();
+    LIVE.store(true, Ordering::Relaxed);
     let root = temp_root("fill");
     let feed = Arc::new(FakeFeed::default());
     let service = service(&feed, root.clone());
@@ -178,6 +179,7 @@ fn a_day_the_store_is_missing_is_filled_from_the_datafeed() {
 #[test]
 fn a_date_before_the_instrument_listed_is_kept_as_an_empty_day() {
     let _guard = live_guard();
+    LIVE.store(true, Ordering::Relaxed);
     let root = temp_root("listed");
     let feed = Arc::new(FakeFeed::default());
     // The datafeed answers 404 for a date before EURUSD listed (it listed far earlier, but
@@ -235,10 +237,10 @@ fn a_short_page_keeps_the_newest_candles_oldest_first() {
             .write_day("EURUSD", day, &day_body(day))
             .expect("written");
     }
-    // A page's window is minutes wide; two days of minutes reads the two day files, one
-    // candle each here.
+    // A page's window is minutes wide; a day and a bit of minutes back reads the two
+    // newest day files, one candle each here.
     let rows = service
-        .page("EURUSD", 2 * 1_440, DAY + 3 * 3_600_000, None)
+        .page("EURUSD", 1_440, DAY + 3 * 3_600_000, None)
         .expect("two");
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].open_time, DAY - DAY_MS);
@@ -272,6 +274,7 @@ fn a_refresh_failure_leaves_the_store_answering() {
 #[test]
 fn the_day_running_is_refreshed_once_per_window_of_time() {
     let _guard = live_guard();
+    LIVE.store(true, Ordering::Relaxed);
     let root = temp_root("throttle");
     let feed = Arc::new(FakeFeed::default());
     let service = service(&feed, root.clone());
@@ -309,12 +312,15 @@ fn the_exness_tail_corrects_the_newest_minutes_of_the_store() {
     // does not hold at all.
     let corrected = DAY + 3 * 3_600_000;
     let fresh = corrected + 60_000;
+    // The page is read at this instant, so the overlay asks from two hours back to just
+    // past it — the same window refresh() builds.
+    let now = corrected + 30_000;
     let iso = degenview_market_core::calendar::iso8601;
     let url = format!(
         "https://api.example/v1/market-data/accounts/42/candles?instrument=EURUSD\
          &price_type=bid&timeframe=M1&from={}&to={}",
-        iso(corrected - 2 * 3_600_000),
-        iso(corrected + 1)
+        iso(now - TAIL_OVERLAY_MS),
+        iso(now + 1)
     );
     feed.with_reply(
         &url,
@@ -327,9 +333,7 @@ fn the_exness_tail_corrects_the_newest_minutes_of_the_store() {
             iso(fresh)
         )),
     );
-    let rows = service
-        .page("EURUSD", 1_440, corrected + 30_000, None)
-        .expect("overlay");
+    let rows = service.page("EURUSD", 1_440, now, None).expect("overlay");
     let corrected_row = rows
         .iter()
         .find(|row| row.open_time == corrected)
