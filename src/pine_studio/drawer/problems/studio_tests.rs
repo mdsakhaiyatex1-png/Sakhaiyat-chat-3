@@ -55,6 +55,9 @@ fn runtime(rig: &Rig) -> Vec<crate::pine::syntax::token::Diagnostic> {
 /// A rig whose chart has run the failing script and reported it.
 fn failing(tag: &str) -> Rig {
     let mut rig = Rig::new(tag);
+    // The chart pane has to be on: a hidden one never runs the script, so the failure would
+    // never arrive. The studio now opens with the chart hidden, so turn it on for these.
+    rig.manager.prefs.chart_visible = true;
     rig.set_source(FAILS_ON_THE_LAST_BAR);
     until(&mut rig, "the chart to report the failure", |rig| {
         rig.manager.preview.runtime_error().is_some()
