@@ -1742,7 +1742,7 @@ impl DrawingLayer {
             placed: vec![at],
             rubber: at,
             dragging: false,
-            press: at,
+            press: proj.plot.center(),
         };
         self.commit_draft(draft, false, frame, proj);
     }
