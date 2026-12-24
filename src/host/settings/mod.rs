@@ -426,7 +426,7 @@ impl SettingsHost {
                 }
                 if !crate::service::offline::download_network_ok() {
                     self.state.offline.notice = Some(Notice {
-                        text: tr!("WiFi only: connect to WiFi to download."),
+                        text: tr!("WiFi only: connect to WiFi to download.").to_string(),
                         is_error: true,
                     });
                     return;
