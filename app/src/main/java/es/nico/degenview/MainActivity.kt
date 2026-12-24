@@ -105,7 +105,7 @@ class MainActivity : GameActivity() {
 
                     // Everything else reaches the connection GameTextInput listens to, so
                     // one buffer stays the truth: edits, readings and the state push back.
-                    override fun getEditable(): Editable = base.getEditable()
+                    override fun getEditable(): Editable? = base.getEditable()
                     override fun setSelection(a: Int, b: Int): Boolean = base.setSelection(a, b)
                     override fun setComposingText(t: CharSequence, n: Int): Boolean =
                         base.setComposingText(t, n)
