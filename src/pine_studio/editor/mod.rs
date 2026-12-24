@@ -316,7 +316,7 @@ pub fn show(ui: &mut Ui, state: &mut EditorState) -> EditorOutput {
         let caret = state.caret_rect.unwrap_or(text_area);
         ui.output_mut(|output| {
             output.ime = Some(egui::output::IMEOutput {
-                purpose: egui::output::IMEPurpose::Normal,
+                purpose: egui::IMEPurpose::Normal,
                 rect: to_global * text_area,
                 cursor_rect: to_global * caret,
                 should_interrupt_composition: false,
