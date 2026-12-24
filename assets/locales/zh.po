@@ -21830,3 +21830,19 @@ msgstr "已写入 {path}"
 #: src/ui/settings/offline.rs
 msgid "{symbol}: {done} of {total} days"
 msgstr "{symbol}：{total} 天中已完成 {done} 天"
+
+#: src/ui/settings/offline.rs
+msgid "WiFi only"
+msgstr "仅 Wi-Fi"
+
+#: src/ui/settings/offline.rs
+msgid "On: downloads wait for WiFi and never use mobile data."
+msgstr "开：下载仅在 Wi-Fi 下进行，绝不使用移动数据。"
+
+#: src/ui/settings/offline.rs
+msgid "Off: downloads may use mobile data."
+msgstr "关：下载可以使用移动数据。"
+
+#: src/host/settings/mod.rs
+msgid "WiFi only: connect to WiFi to download."
+msgstr "仅 Wi-Fi：请连接 Wi-Fi 后再下载。"

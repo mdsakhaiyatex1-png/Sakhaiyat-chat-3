@@ -20,6 +20,9 @@ const DEFAULT_MARKETS: [&str; 2] = ["XAUUSD", "EURUSD"];
 /// Where the chosen markets are remembered, for the host to read and write.
 pub const MARKETS_KEY: &str = "offline.markets";
 
+/// Where the WiFi-only switch is remembered: on until the settings say otherwise.
+pub const WIFI_ONLY_KEY: &str = "offline.wifiOnly";
+
 #[derive(Default)]
 pub struct OfflineState {
     /// The markets a download fills, as the page left them.
@@ -37,6 +40,8 @@ pub struct Snapshot {
     /// Every stored market: id, days held, bytes.
     pub stored: Vec<(String, usize, u64)>,
     pub api: Option<FileStatus>,
+    /// Whether a download waits for WiFi (on by default).
+    pub wifi_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +56,8 @@ pub enum OfflineAction {
     SetLive(bool),
     /// The chosen markets for the download.
     SetMarkets(Vec<String>),
+    /// The WiFi-only switch: with it on, a download never rides mobile data.
+    SetWifiOnly(bool),
     /// Fill the chosen markets with a year of data.
     Download,
     /// Stop the download between days.
@@ -246,6 +253,30 @@ fn download_section(ui: &mut egui::Ui, state: &mut OfflineState, actions: &mut V
                         );
                     });
                 }
+
+                ui.add_space(8.0);
+                let mut wifi_only = state.snapshot.wifi_only;
+                if kit::switch(ui, &mut wifi_only, tr!("WiFi only")).clicked()
+                    && wifi_only != state.snapshot.wifi_only
+                {
+                    state.snapshot.wifi_only = wifi_only;
+                    actions.push(OfflineAction::SetWifiOnly(wifi_only));
+                }
+                ui.add_space(4.0);
+                let words = if wifi_only {
+                    tr!("On: downloads wait for WiFi and never use mobile data.")
+                } else {
+                    tr!("Off: downloads may use mobile data.")
+                };
+                ui.add(
+                    egui::Label::new(kit::text(
+                        words,
+                        kit::size::CAPTION + 0.5,
+                        kit::REGULAR,
+                        theme::text_secondary(),
+                    ))
+                    .wrap(),
+                );
 
                 if let Some(progress) = &progress
                     && progress.running

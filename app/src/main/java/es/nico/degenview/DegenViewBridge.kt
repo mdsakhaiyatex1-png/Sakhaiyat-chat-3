@@ -13,6 +13,8 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.media.ToneGenerator
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -98,6 +100,11 @@ object DegenViewBridge {
 
     // The system back button: whether the app had something to go back to.
     external fun nativeBackPressed(): Boolean
+
+    // The keyboard's selection menu action:1 cut, 2 copy, 3 paste, 4 select all, 0 other.
+    // Sent from the wrapped input connection on the IME's thread; the frame loop takes it.
+    @JvmStatic
+    external fun nativeContextMenuAction(action: Int)
 
     // -------------------------------------------------------------------------
     // Lifecycle setup
@@ -598,6 +605,21 @@ object DegenViewBridge {
             clip.getItemAt(0).coerceToText(appContext)?.toString()
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    // Whether the connection data would go out on is WiFi: the Offline page's "WiFi only"
+    // switch reads this before starting a download, so mobile data never carries one.
+    @JvmStatic
+    fun isWifiConnected(): Boolean {
+        return try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (_: Throwable) {
+            false
         }
     }
 

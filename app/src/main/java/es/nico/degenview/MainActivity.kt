@@ -62,6 +62,13 @@ class MainActivity : GameActivity() {
         ViewCompat.requestApplyInsets(window.decorView)
     }
 
+    // GameActivity builds the surface its input connection lives on; the one here wraps that
+    // connection so the keyboard's selection menu (Cut, Copy, Paste, Select all) reaches the
+    // app instead of being dropped by GameTextInput's no-op handler.
+    override fun createSurfaceView(): GameActivity.InputEnabledSurfaceView {
+        return MenuActions.surface(this)
+    }
+
     override fun onResume() {
         super.onResume()
         DegenViewBridge.attachActivity(this)

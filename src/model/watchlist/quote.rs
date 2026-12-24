@@ -167,8 +167,11 @@ pub fn refresh_interval_secs(source: DataSource) -> u64 {
         | DataSource::Oanda => 5,
         DataSource::DexScreener => 10,
         DataSource::CoinGecko | DataSource::Polymarket | DataSource::Kalshi => 30,
-        // Dukascopy has no quote provider in the engine: nothing to poll.
-        DataSource::CoinMarketCap | DataSource::Dukascopy => 0,
+        // Dukascopy's prices come from its own store through the history port: a poll is
+        // cheap and keeps the sidebar on the candles the refresh just wrote.
+        DataSource::Dukascopy => 5,
+        // CoinMarketCap has no quote provider in the engine: nothing to poll.
+        DataSource::CoinMarketCap => 0,
     }
 }
 
@@ -188,7 +191,10 @@ pub fn maximum_age_secs(source: DataSource) -> i64 {
         // Coinbase is refreshed from REST every 30 seconds when the socket has been quiet.
         DataSource::Coinbase => 90,
         DataSource::CoinGecko | DataSource::Polymarket | DataSource::Kalshi => 120,
-        DataSource::CoinMarketCap | DataSource::Dukascopy => 0,
+        // Same window as the other live sources: a Dukascopy price is current while the
+        // store keeps refreshing it, and stale only when that stops.
+        DataSource::Dukascopy => 45,
+        DataSource::CoinMarketCap => 0,
     }
 }
 

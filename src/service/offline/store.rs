@@ -77,7 +77,13 @@ impl Store {
         let mut day = start_ms.div_euclid(86_400_000) * 86_400_000;
         while day < end_ms {
             if let Some(body) = self.read_day(symbol, day) {
-                candles.extend(datafeed::decode_day(&body, day)?);
+                // A day file a run left half-written answers nothing: it is skipped, so one
+                // bad file cannot fail every window it sits in — with the network down the
+                // rest of the window still serves the charts and their indicators, and the
+                // refresh rewrites the running day the next time the network answers.
+                if let Ok(candles_of_the_day) = datafeed::decode_day(&body, day) {
+                    candles.extend(candles_of_the_day);
+                }
             }
             day += 86_400_000;
         }

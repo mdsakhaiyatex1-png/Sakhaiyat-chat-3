@@ -23782,3 +23782,19 @@ msgstr "Записано: {path}"
 #: src/ui/settings/offline.rs
 msgid "{symbol}: {done} of {total} days"
 msgstr "{symbol}: {done} из {total} дн."
+
+#: src/ui/settings/offline.rs
+msgid "WiFi only"
+msgstr "Только Wi-Fi"
+
+#: src/ui/settings/offline.rs
+msgid "On: downloads wait for WiFi and never use mobile data."
+msgstr "Вкл.: загрузки ждут Wi-Fi и никогда не используют мобильные данные."
+
+#: src/ui/settings/offline.rs
+msgid "Off: downloads may use mobile data."
+msgstr "Выкл.: загрузки могут использовать мобильные данные."
+
+#: src/host/settings/mod.rs
+msgid "WiFi only: connect to WiFi to download."
+msgstr "Только Wi-Fi: подключитесь к Wi-Fi, чтобы скачать."

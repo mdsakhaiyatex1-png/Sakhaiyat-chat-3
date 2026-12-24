@@ -7,11 +7,11 @@
 use crate::model::alert::AlertNotificationPermission;
 use eframe::egui;
 use jni::objects::{Global, JByteArray, JClass, JObject, JString, JValue};
-use jni::sys::{jboolean, jfloat, jlong};
+use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -65,6 +65,19 @@ static IME_COMPOSING: AtomicBool = AtomicBool::new(false);
 
 /// The system back button, pressed since the last frame that looked at it.
 static BACK_PRESSED: AtomicBool = AtomicBool::new(false);
+
+/// The keyboard's selection-menu action since the last frame: [`MENU_CUT`]…[`MENU_SELECT_ALL`],
+/// or zero for none. Written from the IME's thread by the wrapped input connection.
+static MENU_ACTION: AtomicI32 = AtomicI32::new(0);
+
+/// Gboard's Cut in its selection menu.
+pub const MENU_CUT: i32 = 1;
+/// Gboard's Copy.
+pub const MENU_COPY: i32 = 2;
+/// Gboard's Paste.
+pub const MENU_PASTE: i32 = 3;
+/// Gboard's Select all.
+pub const MENU_SELECT_ALL: i32 = 4;
 
 /// Whether the frame before had something back could close; the JNI answer while the
 /// UI thread decides what to do with the press.
@@ -153,6 +166,36 @@ pub fn take_back_press() -> bool {
 /// What the last frame could go back to, read by the JNI thread when the button is pressed.
 pub fn note_back_available(available: bool) {
     BACK_AVAILABLE.store(available, Ordering::Relaxed);
+}
+
+/// The keyboard's selection menu (Cut, Copy, Paste, Select all): GameTextInput's own
+/// connection inherits a `performContextMenuAction` that does nothing, so the wrapper on
+/// the surface view hands the action here instead, and the frame turns it into the event
+/// the focused field already understands.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_es_nico_degenview_DegenViewBridge_nativeContextMenuAction<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    action: jint,
+) {
+    MENU_ACTION.store(action, Ordering::Relaxed);
+}
+
+/// The menu action the keyboard asked for since the last frame; zero when there was none.
+pub fn take_menu_action() -> i32 {
+    MENU_ACTION.swap(0, Ordering::Relaxed)
+}
+
+/// Whether the connection data would go out on right now is WiFi. The phone answers from its
+/// active network; anything it cannot say reads as "not WiFi", which keeps a metered download
+/// from starting by mistake.
+pub fn wifi_connected() -> bool {
+    with_bridge(|env, class| {
+        let val =
+            env.call_static_method(class, jni_str!("isWifiConnected"), jni_sig!("()Z"), &[])?;
+        Ok(val.z().unwrap_or(false))
+    })
+    .unwrap_or(false)
 }
 
 /// Hands the keyboard's buffer over to the field that just took the focus. The keyboard

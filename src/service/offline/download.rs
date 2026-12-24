@@ -83,6 +83,13 @@ pub fn run(
                 report.symbols.push(symbol_report);
                 break 'symbols;
             }
+            // The WiFi-only switch leaves nothing to do on a metered link: the job stops
+            // between days, and the next start on WiFi resumes where it stopped.
+            if !super::download_network_ok() {
+                report.cancelled = true;
+                report.symbols.push(symbol_report);
+                break 'symbols;
+            }
             let is_today = day == today;
             let held = store.read_day(symbol, day).is_some();
             if held && !is_today {

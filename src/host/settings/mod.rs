@@ -370,12 +370,18 @@ impl SettingsHost {
             } else {
                 saved
             };
+            // The WiFi-only switch: on until the settings say otherwise.
+            let wifi_only: bool = store
+                .setting(crate::ui::settings::offline::WIFI_ONLY_KEY)
+                .unwrap_or(true);
+            crate::service::offline::set_wifi_only(wifi_only);
             self.state.offline.loaded = true;
         }
         self.state.offline.snapshot = Snapshot {
             live: crate::service::offline::live(),
             stored: crate::service::offline::history().stored(),
             api: Some(crate::service::offline::file_status()),
+            wifi_only: crate::service::offline::wifi_only(),
         };
     }
 
@@ -401,9 +407,28 @@ impl SettingsHost {
                     });
                 }
             }
+            OfflineAction::SetWifiOnly(on) => {
+                if let Err(error) =
+                    store.set_setting(crate::ui::settings::offline::WIFI_ONLY_KEY, &on)
+                {
+                    self.state.offline.notice = Some(Notice {
+                        text: tr!("Could not save the settings: {error}", error = error),
+                        is_error: true,
+                    });
+                }
+                crate::service::offline::set_wifi_only(on);
+                self.state.offline.snapshot.wifi_only = on;
+            }
             OfflineAction::Download => {
                 let symbols = self.state.offline.selection();
                 if symbols.is_empty() {
+                    return;
+                }
+                if !crate::service::offline::download_network_ok() {
+                    self.state.offline.notice = Some(Notice {
+                        text: tr!("WiFi only: connect to WiFi to download."),
+                        is_error: true,
+                    });
                     return;
                 }
                 crate::service::offline::begin_download();

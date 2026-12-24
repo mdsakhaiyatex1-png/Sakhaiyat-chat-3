@@ -112,6 +112,10 @@ const PACE: Duration = Duration::from_millis(100);
 static LIVE: AtomicBool = AtomicBool::new(true);
 static LIVE_STARTED: Once = Once::new();
 
+/// Whether a download waits for WiFi — the Offline page's switch, on by default, so a year
+/// of minutes never rides a phone's mobile data by accident.
+static WIFI_ONLY: AtomicBool = AtomicBool::new(true);
+
 /// Whether live is on.
 pub fn live() -> bool {
     LIVE_STARTED.call_once(|| {
@@ -129,6 +133,33 @@ pub fn set_live(on: bool) {
     LIVE.store(on, Ordering::Relaxed);
     #[cfg(not(test))]
     write_live_file(on);
+}
+
+/// Whether a download waits for WiFi (the Offline page's switch, on by default).
+pub fn wifi_only() -> bool {
+    WIFI_ONLY.load(Ordering::Relaxed)
+}
+
+/// Remembers the Offline page's WiFi-only switch.
+pub fn set_wifi_only(on: bool) {
+    WIFI_ONLY.store(on, Ordering::Relaxed);
+}
+
+/// Whether a download may go out on the network right now: anything goes when the switch is
+/// off; with it on, only WiFi. The phone answers for its active network; elsewhere there is
+/// no metered link to spare.
+pub fn download_network_ok() -> bool {
+    if !wifi_only() {
+        return true;
+    }
+    #[cfg(target_os = "android")]
+    {
+        crate::service::system::android::wifi_connected()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        true
+    }
 }
 
 #[cfg(not(test))]
@@ -398,9 +429,10 @@ impl HistoryService {
             }
             Err(error) => return Err(error),
         };
-        self.store
-            .write_day(instrument.id, day_ms, &body)
-            .map_err(|error| FeedError::Network(error.to_string()))?;
+        // The disk refusing the write must not stop the candles this answer carries: the page
+        // uses them now, and the next refresh writes the day again — a full disk pauses no
+        // live flow on the strength of a save that failed.
+        let _ = self.store.write_day(instrument.id, day_ms, &body);
         Ok(body)
     }
 

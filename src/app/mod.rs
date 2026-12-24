@@ -601,6 +601,39 @@ impl eframe::App for DegenViewApp {
         if crate::service::system::android::take_back_press() {
             self.android_back(ctx, raw_input);
         }
+        // The keyboard's selection menu: Cut, Copy, Paste and Select all arrive as one
+        // action code, turned into the event the focused field already handles.
+        match crate::service::system::android::take_menu_action() {
+            crate::service::system::android::MENU_CUT => {
+                raw_input.events.push(egui::Event::Cut);
+            }
+            crate::service::system::android::MENU_COPY => {
+                raw_input.events.push(egui::Event::Copy);
+            }
+            crate::service::system::android::MENU_PASTE => {
+                if let Some(text) = crate::service::system::android::clipboard_get_text()
+                    && !text.is_empty()
+                {
+                    raw_input.events.push(egui::Event::Paste(text));
+                }
+            }
+            crate::service::system::android::MENU_SELECT_ALL => {
+                raw_input.events.push(egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers {
+                        alt: false,
+                        ctrl: true,
+                        shift: false,
+                        mac_cmd: false,
+                        command: true,
+                    },
+                });
+            }
+            _ => {}
+        }
         if let Some(text) = self.android_pending_paste.take()
             && !text.is_empty()
         {

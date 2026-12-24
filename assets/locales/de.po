@@ -22093,3 +22093,19 @@ msgstr "{path} geschrieben"
 #: src/ui/settings/offline.rs
 msgid "{symbol}: {done} of {total} days"
 msgstr "{symbol}: {done} von {total} Tagen"
+
+#: src/ui/settings/offline.rs
+msgid "WiFi only"
+msgstr "Nur WLAN"
+
+#: src/ui/settings/offline.rs
+msgid "On: downloads wait for WiFi and never use mobile data."
+msgstr "Ein: Downloads warten auf WLAN und nutzen nie mobile Daten."
+
+#: src/ui/settings/offline.rs
+msgid "Off: downloads may use mobile data."
+msgstr "Aus: Downloads dürfen mobile Daten nutzen."
+
+#: src/host/settings/mod.rs
+msgid "WiFi only: connect to WiFi to download."
+msgstr "Nur WLAN: Für Downloads mit WLAN verbinden."
