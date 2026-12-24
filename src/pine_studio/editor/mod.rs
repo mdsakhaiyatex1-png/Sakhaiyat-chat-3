@@ -304,6 +304,25 @@ pub fn show(ui: &mut Ui, state: &mut EditorState) -> EditorOutput {
     }
 
     status_bar(ui, bar, state, &changes);
+
+    // Egui's own fields say "the keyboard is mine" with IME output; this editor is not one
+    // of them, so it says so itself while it holds the focus — otherwise the phone would
+    // never raise the keyboard for the code.
+    if ui.memory(|memory| memory.has_focus(state.id)) {
+        let to_global = ui
+            .ctx()
+            .layer_transform_to_global(ui.layer_id())
+            .unwrap_or_default();
+        let caret = state.caret_rect.unwrap_or(text_area);
+        ui.output_mut(|output| {
+            output.ime = Some(egui::output::IMEOutput {
+                purpose: egui::output::IMEPurpose::Normal,
+                rect: to_global * text_area,
+                cursor_rect: to_global * caret,
+                should_interrupt_composition: false,
+            });
+        });
+    }
     output
 }
 

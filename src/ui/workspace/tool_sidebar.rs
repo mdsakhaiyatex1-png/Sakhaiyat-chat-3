@@ -410,7 +410,7 @@ fn show_in_strip(
                     key: "",
                     mark: None,
                 };
-                if tile_button(ui, rect, &tile, strip_right).clicked() {
+                if tapped(&tile_button(ui, rect, &tile, strip_right)) {
                     actions.push(ToolSidebarAction::Arm(tool));
                 }
             }
@@ -442,13 +442,12 @@ fn show_in_strip(
         Active::Off
     };
     if rect.bottom() <= limit
-        && tile_button(
+        && tapped(&tile_button(
             ui,
             rect,
             &zoom(Icon::ZoomIn, tr!("Zoom in"), lit),
             strip.right(),
-        )
-        .clicked()
+        ))
     {
         actions.push(ToolSidebarAction::ArmZoomIn);
     }
@@ -456,7 +455,7 @@ fn show_in_strip(
     if input.can_zoom_out && y + BUTTON <= limit {
         let rect = Rect::from_min_size(pos2(x, y), Vec2::splat(BUTTON));
         let tile = zoom(Icon::ZoomOut, tr!("Zoom out"), Active::Off);
-        if tile_button(ui, rect, &tile, strip.right()).clicked() {
+        if tapped(&tile_button(ui, rect, &tile, strip.right())) {
             actions.push(ToolSidebarAction::ZoomOut);
         }
         y += BUTTON + SPACING;
@@ -568,7 +567,7 @@ fn show_in_strip(
             break;
         }
         let rect = Rect::from_min_size(pos2(x, y), Vec2::splat(BUTTON));
-        if tile_button(ui, rect, &tile, strip.right()).clicked() {
+        if tapped(&tile_button(ui, rect, &tile, strip.right())) {
             actions.push(action);
         }
         y += BUTTON + SPACING;
@@ -592,7 +591,7 @@ fn show_in_strip(
     // bottom-left, then the alerts above it.
     let mut y = strip.bottom() - 10.0 - BUTTON;
     let downloads = Rect::from_min_size(pos2(x, y), Vec2::splat(BUTTON));
-    if tile_button(
+    if tapped(&tile_button(
         ui,
         downloads,
         &Tile {
@@ -607,9 +606,7 @@ fn show_in_strip(
             mark: None,
         },
         strip.right(),
-    )
-    .clicked()
-    {
+    )) {
         actions.push(ToolSidebarAction::OpenDownloads);
     }
     y -= BUTTON + SPACING;
@@ -623,7 +620,7 @@ fn show_in_strip(
     } else {
         tr!("View Price Alerts").to_owned()
     };
-    if tile_button(
+    if tapped(&tile_button(
         ui,
         bell,
         &Tile {
@@ -638,9 +635,7 @@ fn show_in_strip(
             mark: None,
         },
         strip.right(),
-    )
-    .clicked()
-    {
+    )) {
         actions.push(ToolSidebarAction::OpenAlerts);
     }
 
@@ -654,7 +649,7 @@ fn show_in_strip(
     y -= 2.0 + SPACING + BUTTON;
 
     let paper = Rect::from_min_size(pos2(x, y), Vec2::splat(BUTTON));
-    if tile_button(
+    if tapped(&tile_button(
         ui,
         paper,
         &Tile {
@@ -681,9 +676,7 @@ fn show_in_strip(
             mark: None,
         },
         strip.right(),
-    )
-    .clicked()
-    {
+    )) {
         actions.push(ToolSidebarAction::TogglePaper);
     }
 
@@ -808,20 +801,23 @@ fn flyout_tile(
         .interact(arrow, tile_id(tile.key).with("arrow"), Sense::click())
         .on_hover_text(arrow_label);
     let arrow_response = crate::ui::accessibility::label(arrow_response, arrow_label);
-    // The triangle says the tile has a menu; it brightens under the pointer.
+    // The triangle says the tile has a menu; it brightens under the pointer — but a touch
+    // scrubbing the chart passes over the strip on its way, and that is not interest.
+    let pointer_down = ui.input(|input| input.pointer.any_down());
+    let over = |r: &egui::Response| r.hovered() && (!pointer_down || r.is_pointer_button_down_on());
     let tip = rect.right_bottom() - vec2(4.0, 4.0);
-    let tint = if arrow_response.hovered() || response.hovered() {
+    let tint = if over(&arrow_response) || over(&response) {
         theme::text_primary()
     } else {
         kit::primary(0.75)
     };
     ui.painter().add(egui::Shape::convex_polygon(
         vec![tip, tip - vec2(5.0, 0.0), tip - vec2(0.0, 5.0)],
-        tint.gamma_multiply(if arrow_response.hovered() { 1.0 } else { 0.7 }),
+        tint.gamma_multiply(if over(&arrow_response) { 1.0 } else { 0.7 }),
         Stroke::NONE,
     ));
-    let clicked = response.clicked();
-    let toggle = arrow_response.clicked()
+    let clicked = tapped(&response);
+    let toggle = tapped(&arrow_response)
         || (clicked && held)
         || (response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::ArrowRight)));
     egui::Popup::menu(&response)
@@ -973,7 +969,7 @@ fn tool_menu(
                     let selected = input.active_tool == tool;
                     let favorite = input.favorites.contains(&Favorite::Tool(tool));
                     let (response, star) = menu_row(ui, tool, selected, favorite);
-                    if star.clicked() {
+                    if tapped(&star) {
                         actions.push(ToolSidebarAction::ToggleFavorite(Favorite::Tool(tool)));
                     }
                     // Land the keyboard on the armed tool (or the first row) when it opens.
@@ -985,7 +981,7 @@ fn tool_menu(
                         response.request_focus();
                         ui.data_mut(|data| data.insert_temp(seen, true));
                     }
-                    if response.clicked() {
+                    if tapped(&response) {
                         actions.push(ToolSidebarAction::Arm(tool));
                         ui.data_mut(|data| data.remove::<bool>(seen));
                         ui.close();
@@ -1104,6 +1100,39 @@ pub(super) fn row_star_target(rect: Rect) -> Rect {
     )
 }
 
+/// How long a press may last and still count as a pick. The strip sits at the screen's edge
+/// where chart strokes begin, and egui's click is happy with a press that wanders a little
+/// for the better part of a second: a stroke that starts on a tile and jiggles there is the
+/// chart's gesture, not a choice of tool.
+const TAP_MAX_SECONDS: f64 = 0.45;
+
+/// Whether the response was picked with a tap — pressed and released on the same widget,
+/// close in time. Runs every frame while the pointer is down, so it knows when the press
+/// began.
+fn tapped(response: &egui::Response) -> bool {
+    let ctx = &response.ctx;
+    let now = ctx.input(|input| input.time);
+    let any_down = ctx.input(|input| input.pointer.any_down());
+    let key = response.id.with("tap-start");
+    ctx.data_mut(|data| {
+        if response.is_pointer_button_down_on() {
+            if data.get_temp::<f64>(key).is_none() {
+                data.insert_temp(key, now);
+            }
+            false
+        } else if response.clicked() {
+            let started = data.get_temp::<f64>(key);
+            data.remove::<f64>(key);
+            started.is_none_or(|start| now - start <= TAP_MAX_SECONDS)
+        } else if !any_down {
+            data.remove::<f64>(key);
+            false
+        } else {
+            false
+        }
+    })
+}
+
 /// The tile every strip control shares: glyph, hover wash, press feedback, active styles, the
 /// red count badge and the label that slides out beside the strip.
 fn tile_button(ui: &mut Ui, rect: Rect, tile: &Tile, strip_right: f32) -> egui::Response {
@@ -1122,7 +1151,12 @@ fn tile_button(ui: &mut Ui, rect: Rect, tile: &Tile, strip_right: f32) -> egui::
     };
     let response = ui.interact(rect, id, sense);
     let response = crate::ui::accessibility::label(response, tile.label);
-    let hovered = response.hovered() && tile.enabled;
+    // A touch scrubbing the chart passes over the strip on its way: hover follows the finger
+    // down, but that is the chart's gesture, not an interest in the tile.
+    let pointer_down = ui.input(|input| input.pointer.any_down());
+    let hovered = response.hovered()
+        && tile.enabled
+        && (!pointer_down || response.is_pointer_button_down_on());
     let pressed = response.is_pointer_button_down_on() && tile.enabled;
 
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.expand(8.0)));
@@ -1500,6 +1534,42 @@ mod tests {
 
         // A short window drops it with the options instead of drawing over the bottom group.
         assert!(popups_opened_by_plain_clicks(&input, 330.0).is_empty());
+    }
+
+    /// A stroke that starts on the strip and lingers there is the chart's gesture: only a
+    /// tap picks the tool under it.
+    #[test]
+    fn a_press_that_lingers_on_a_tile_does_not_arm_it() {
+        let ctx = egui::Context::default();
+        let (mut time, size) = (0.0, vec2(900.0, 900.0));
+        let input = state();
+        for _ in 0..3 {
+            frame(&ctx, &mut time, size, Vec::new(), &input);
+        }
+        let at = pos2(14.0, 220.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &ctx,
+            &mut time,
+            size,
+            vec![egui::Event::PointerMoved(at)],
+            &input,
+        );
+        frame(&ctx, &mut time, size, vec![button(true)], &input);
+        for _ in 0..5 {
+            frame(&ctx, &mut time, size, Vec::new(), &input);
+        }
+        let actions = frame(&ctx, &mut time, size, vec![button(false)], &input).0;
+        assert!(actions.is_empty(), "held past a tap: {actions:?}");
+
+        // A quick press and release on the same tile still picks it.
+        let actions = click(&ctx, &mut time, size, at, &input);
+        assert_eq!(actions, vec![ToolSidebarAction::Arm(Tool::Brush)]);
     }
 
     /// The grouped tile's arrow, where its menu opens from.

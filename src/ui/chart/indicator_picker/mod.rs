@@ -460,7 +460,8 @@ impl IndicatorPicker {
             &prompt,
             field.width(),
         );
-        if self.focus_frames < FOCUS_FRAMES {
+        // The phone's keyboard comes with a tap in the field, never with the picker.
+        if self.focus_frames < FOCUS_FRAMES && !cfg!(target_os = "android") {
             self.focus_frames += 1;
             response.request_focus();
         }

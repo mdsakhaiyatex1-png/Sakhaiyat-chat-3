@@ -341,7 +341,12 @@ impl SymbolPicker {
         self.query = current.to_owned();
         self.search.ask_now();
         self.select_all = !current.is_empty();
-        self.focus_frames = FOCUS_FRAMES;
+        // The phone's keyboard comes with a tap in the field, never with the picker.
+        self.focus_frames = if cfg!(target_os = "android") {
+            0
+        } else {
+            FOCUS_FRAMES
+        };
         self.mode = mode;
         self.open = true;
     }

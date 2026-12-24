@@ -211,6 +211,10 @@ pub struct DegenViewApp {
     android_pending_paste: Option<String>,
     #[cfg(target_os = "android")]
     android_last_focus: Option<egui::Id>,
+    /// Whether a modal covered the UI at the end of the last frame: its rising edge lets the
+    /// focus — and with it the keyboard — go of the field the modal now sits on.
+    #[cfg(target_os = "android")]
+    android_modal_open: bool,
 }
 
 impl DegenViewApp {
@@ -465,6 +469,8 @@ impl DegenViewApp {
             android_pending_paste: None,
             #[cfg(target_os = "android")]
             android_last_focus: None,
+            #[cfg(target_os = "android")]
+            android_modal_open: false,
         }
     }
 
@@ -692,19 +698,37 @@ impl eframe::App for DegenViewApp {
                     workspace_back = true;
                 }
             });
+            let modal_open = ctx.memory(|memory| memory.top_modal_layer().is_some());
             let back_available = settings_open
                 || alerts_open
                 || self.financials.symbol_title().is_some()
                 || workspace_back
                 || egui::Popup::is_any_open(&ctx)
                 || crate::ui::kit::popover::is_open(&ctx)
-                || ctx.memory(|memory| memory.top_modal_layer().is_some());
+                || modal_open;
             crate::service::system::android::note_back_available(back_available);
 
             self.tick_alerts();
             self.alerts.show_banner(&ctx, now_ms());
 
-            let wants_kb = ctx.egui_wants_keyboard_input();
+            // A picker that opens over a text field leaves that field focused underneath:
+            // let go of it, so the keyboard that belonged to the field below does not hover
+            // over the picker. A tap on a field inside the picker focuses it again and
+            // brings the keyboard back.
+            let mut focus_surrendered = false;
+            if modal_open
+                && !self.android_modal_open
+                && let Some(focused) = ctx.memory(|memory| memory.focused())
+            {
+                ctx.memory_mut(|memory| memory.surrender_focus(focused));
+                focus_surrendered = true;
+            }
+            self.android_modal_open = modal_open;
+
+            // The keyboard belongs to a text field — egui says which one with its IME
+            // output. Any other focus (a menu row, a tool tile, a chart control) must not
+            // raise it.
+            let wants_kb = !focus_surrendered && ctx.output(|output| output.ime.is_some());
             if wants_kb != self.android_keyboard_shown {
                 self.android_keyboard_shown = wants_kb;
                 crate::service::system::android::set_soft_keyboard_visible(wants_kb);

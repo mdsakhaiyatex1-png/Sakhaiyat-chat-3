@@ -302,8 +302,13 @@ fn search_field(
         width,
     );
     if picker.needs_focus {
-        response.request_focus();
-        picker.needs_focus = !response.has_focus();
+        if cfg!(target_os = "android") {
+            // The phone's keyboard comes with a tap in the field, never with the picker.
+            picker.needs_focus = false;
+        } else {
+            response.request_focus();
+            picker.needs_focus = !response.has_focus();
+        }
     }
     // Return opens the first script listed.
     if response.lost_focus()

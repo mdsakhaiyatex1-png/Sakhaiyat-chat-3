@@ -155,16 +155,20 @@ pub fn note_back_available(available: bool) {
     BACK_AVAILABLE.store(available, Ordering::Relaxed);
 }
 
-/// Forgets the keyboard's buffer when the focus moves to another field, so the new field
-/// never hears the old one's text as a commit (the "auto paste" of content it already had).
+/// Hands the keyboard's buffer over to the field that just took the focus. The keyboard
+/// keeps one buffer for the whole app, so without this the old field's text — and a
+/// half-typed composition riding in it — would reach the new field as a commit (the
+/// "auto paste" that filled every search with the last symbol typed) or linger there as a
+/// preedit that never went away.
 pub fn resync_text_input(raw_input: &mut egui::RawInput) {
     let Some(app) = ANDROID_APP.get() else {
         return;
     };
-    let text = app.text_input_state().text;
+    // The new field's text lives in egui; as far as the keyboard is concerned it starts
+    // empty, and what the user types next arrives as fresh input against this state.
+    app.set_text_input_state(android_activity::input::TextInputState::default());
     let mut last = IME_LAST.lock().unwrap_or_else(|error| error.into_inner());
     last.clear();
-    last.push_str(&text);
     if IME_COMPOSING.swap(false, Ordering::Relaxed) {
         raw_input
             .events
