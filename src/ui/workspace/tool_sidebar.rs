@@ -1111,16 +1111,20 @@ const TAP_MAX_SECONDS: f64 = 0.45;
 /// began.
 fn tapped(response: &egui::Response) -> bool {
     let ctx = &response.ctx;
+    // Everything that reads the context is read before the store is borrowed: `clicked`
+    // and friends take the same lock `data_mut` wants, and nesting them deadlocks.
     let now = ctx.input(|input| input.time);
     let any_down = ctx.input(|input| input.pointer.any_down());
+    let down_on = response.is_pointer_button_down_on();
+    let clicked = response.clicked();
     let key = response.id.with("tap-start");
     ctx.data_mut(|data| {
-        if response.is_pointer_button_down_on() {
+        if down_on {
             if data.get_temp::<f64>(key).is_none() {
                 data.insert_temp(key, now);
             }
             false
-        } else if response.clicked() {
+        } else if clicked {
             let started = data.get_temp::<f64>(key);
             data.remove::<f64>(key);
             started.is_none_or(|start| now - start <= TAP_MAX_SECONDS)
