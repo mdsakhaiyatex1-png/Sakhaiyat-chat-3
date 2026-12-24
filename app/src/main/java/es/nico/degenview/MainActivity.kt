@@ -6,6 +6,9 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -64,9 +67,30 @@ class MainActivity : GameActivity() {
 
     // GameActivity builds the surface its input connection lives on; the one here wraps that
     // connection so the keyboard's selection menu (Cut, Copy, Paste, Select all) reaches the
-    // app instead of being dropped by GameTextInput's no-op handler.
+    // app instead of being dropped by GameTextInput's no-op handler. The surface view is
+    // protected to GameActivity's subclasses, so the wrapping lives in one of them.
     override fun createSurfaceView(): GameActivity.InputEnabledSurfaceView {
-        return MenuActions.surface(this)
+        return object : GameActivity.InputEnabledSurfaceView(this@MainActivity, this@MainActivity) {
+            override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+                val base = super.onCreateInputConnection(outAttrs) ?: return null
+                return object : InputConnectionWrapper(base, true) {
+                    override fun performContextMenuAction(id: Int): Boolean {
+                        val action = when (id) {
+                            android.R.id.cut -> 1
+                            android.R.id.copy -> 2
+                            android.R.id.paste -> 3
+                            android.R.id.selectAll -> 4
+                            else -> 0
+                        }
+                        if (action == 0) {
+                            return super.performContextMenuAction(id)
+                        }
+                        DegenViewBridge.nativeContextMenuAction(action)
+                        return true
+                    }
+                }
+            }
+        }
     }
 
     override fun onResume() {
