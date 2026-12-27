@@ -37,6 +37,13 @@ ignore = [
     # backend the advisory is about exists only behind nightly cfg flags; every build here is
     # stable rustc and never enables it. Revisit when a patched 4.x ships.
     { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 backend: nightly-only cfg, never enabled; stable builds unaffected" },
+    # zbus stops reading on a message with an unknown header field, cutting the program off from
+    # D-Bus. The 5.x copy reaches us through accesskit_unix 0.21.1 (egui-winit), which pins zbus
+    # ^5.5 and has no patched 5.x to move to; the 6.x copy is updated in the lockfile. Nothing here
+    # speaks D-Bus in the shipped paths beyond the desktop accessibility/secret-service glue, and a
+    # peer able to send such a message already has local access. Revisit when accesskit moves to a
+    # zbus with the fix (egui bump).
+    { id = "RUSTSEC-2026-0724", reason = "zbus (via accesskit_unix through egui-winit): the 5.x pin has no patched release; revisit on egui/accesskit bump" },
 ]
 
 [sources]
