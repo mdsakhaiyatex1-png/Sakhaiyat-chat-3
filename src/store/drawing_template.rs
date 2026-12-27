@@ -124,7 +124,10 @@ fn values_tooltip_or_default<'de, D: Deserializer<'de>>(deserializer: D) -> Resu
 impl Default for DrawingPrefs {
     fn default() -> Self {
         Self {
-            magnet: crate::model::MagnetMode::Off,
+            // Anchors land on a bar's open, high, low or close by default — the placement a
+            // finger (or a quick mouse) can actually verify — and the strip's magnet button
+            // still turns it off for whoever wants free points.
+            magnet: crate::model::MagnetMode::Strong,
             keep_drawing: false,
             group_tool: Tool::Brush,
             line_tool: Tool::TrendLine,
@@ -549,7 +552,11 @@ mod tests {
             )
             .unwrap();
         let prefs = DrawingTemplateStore::new(store.clone()).prefs();
-        assert_eq!(prefs.magnet, MagnetMode::Off, "the unknown mode falls back");
+        assert_eq!(
+            prefs.magnet,
+            DrawingPrefs::default().magnet,
+            "the unknown mode falls back"
+        );
         assert!(prefs.keep_drawing, "what it can read is kept");
         assert_eq!(prefs.group_tool, Tool::Arc);
         assert_eq!(

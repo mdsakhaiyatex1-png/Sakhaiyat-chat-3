@@ -2384,3 +2384,144 @@ fn gallery_of_the_selection_and_the_editor() {
         shoot(&mut rig, name, Vec::new());
     }
 }
+
+// MARK: Firm touch
+
+impl Rig {
+    /// One touch event with the pointer events egui derives beside it, as a real screen sends.
+    fn touch(&mut self, phase: egui::TouchPhase, at: Pos2) {
+        self.touch_force(phase, at, None);
+    }
+
+    fn touch_force(&mut self, phase: egui::TouchPhase, at: Pos2, force: Option<f32>) {
+        let mut events = vec![Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(0),
+            phase,
+            pos: at,
+            force,
+        }];
+        match phase {
+            egui::TouchPhase::Start => events.extend([
+                Event::PointerMoved(at),
+                self.button(at, true, PointerButton::Primary),
+            ]),
+            egui::TouchPhase::Move => events.push(Event::PointerMoved(at)),
+            egui::TouchPhase::End | egui::TouchPhase::Cancel => events.extend([
+                self.button(at, false, PointerButton::Primary),
+                Event::PointerGone,
+            ]),
+        }
+        self.frame(events);
+    }
+
+    /// Holds the touch still for `frames` more frames (0.1 s each), as a finger held on glass.
+    fn hold(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.frame(Vec::new());
+        }
+    }
+
+    /// A touch that lands and lifts at once — a finger merely passing over the plot.
+    fn tap(&mut self, at: Pos2) {
+        self.touch(egui::TouchPhase::Start, at);
+        self.touch(egui::TouchPhase::End, at);
+    }
+
+    /// A touch pressed down and held until it is firm.
+    fn firm_touch(&mut self, at: Pos2) {
+        self.touch(egui::TouchPhase::Start, at);
+        self.hold(6);
+    }
+}
+
+#[test]
+fn a_light_touch_passing_over_a_line_neither_selects_nor_moves_it() {
+    let mut rig = Rig::new();
+    rig.drawings.push(trend_line(1, false));
+    rig.settle();
+    let before = rig.last().anchors();
+    let over = rig.body(1);
+    rig.touch(egui::TouchPhase::Start, over);
+    rig.touch(egui::TouchPhase::Move, over + vec2(220.0, -120.0));
+    rig.touch(egui::TouchPhase::End, over + vec2(220.0, -120.0));
+    rig.settle();
+    assert!(rig.selected.is_empty(), "a passing touch must not select");
+    assert_eq!(rig.last().anchors(), before, "nor move the drawing");
+    assert_eq!(rig.undo_steps, 0);
+}
+
+#[test]
+fn a_firm_touch_picks_a_line_up_and_carries_it() {
+    let mut rig = Rig::new();
+    rig.drawings.push(trend_line(1, false));
+    rig.settle();
+    let before = rig.last().anchors();
+    let over = rig.body(1);
+    rig.firm_touch(over);
+    assert_eq!(rig.selected, vec![1], "firmness selects");
+    let there = over + vec2(100.0, -50.0);
+    rig.touch(egui::TouchPhase::Move, there);
+    rig.touch(egui::TouchPhase::End, there);
+    rig.settle();
+    assert_ne!(rig.last().anchors(), before, "and the carry lands");
+    assert_eq!(rig.undo_steps, 1);
+}
+
+#[test]
+fn a_light_touch_with_a_tool_armed_places_nothing_and_keeps_it_armed() {
+    let mut rig = Rig::with_tool(Tool::TrendLine);
+    rig.tap(pos2(200.0, 200.0));
+    rig.settle();
+    assert!(
+        rig.drawings.is_empty(),
+        "a light touch only leaves the tool selected"
+    );
+    assert_eq!(rig.tool, Tool::TrendLine);
+}
+
+#[test]
+fn a_firm_touch_places_a_trend_line_on_the_candles_it_touches() {
+    let mut rig = Rig::with_tool(Tool::TrendLine);
+    rig.magnet = MagnetMode::Strong;
+    rig.firm_touch(pos2(240.0, 200.0));
+    rig.touch(egui::TouchPhase::Move, pos2(440.0, 110.0));
+    rig.touch(egui::TouchPhase::End, pos2(440.0, 110.0));
+    rig.settle();
+    assert_eq!(rig.drawings.len(), 1);
+    let anchors = rig.last().anchors();
+    // x=240 sits between bars 1 and 2; the magnet takes the point to bar 2's column.
+    assert_eq!(anchors[0].time_ms, 120_000);
+    assert!((anchors[0].price - 100.0).abs() < 1e-6, "{anchors:?}");
+    assert_eq!(anchors[1].time_ms, 240_000);
+    assert!((anchors[1].price - 110.0).abs() < 1e-6, "{anchors:?}");
+}
+
+#[test]
+fn a_harder_press_places_a_one_point_tool_without_the_hold() {
+    let mut rig = Rig::with_tool(Tool::HorizontalLine);
+    rig.touch_force(egui::TouchPhase::Start, pos2(200.0, 200.0), Some(0.2));
+    rig.touch_force(egui::TouchPhase::Move, pos2(200.0, 200.0), Some(0.9));
+    rig.touch_force(egui::TouchPhase::End, pos2(200.0, 200.0), Some(0.9));
+    rig.settle();
+    assert_eq!(rig.drawings.len(), 1, "the harder press is the firm touch");
+}
+
+#[test]
+fn a_body_drag_under_strong_magnet_lands_its_first_anchor_on_a_bar() {
+    let mut rig = Rig::new();
+    rig.magnet = MagnetMode::Strong;
+    rig.drawings.push(trend_line(1, false));
+    rig.settle();
+    let over = rig.body(1);
+    rig.drag(over, over + vec2(0.0, -60.0));
+    rig.settle();
+    let anchors = rig.last().anchors();
+    // 60 px up is 6.0 of price: the first anchor would sit at 96, between the bar's low (90)
+    // and open (100); the magnet takes the travel to the open, and the second anchor follows
+    // by the same travel.
+    assert!((anchors[0].price - 100.0).abs() < 1e-6, "{anchors:?}");
+    assert!((anchors[1].price - 120.0).abs() < 1e-6, "{anchors:?}");
+    assert_eq!(anchors[0].time_ms, 60_000);
+    assert_eq!(anchors[1].time_ms, 180_000);
+}
