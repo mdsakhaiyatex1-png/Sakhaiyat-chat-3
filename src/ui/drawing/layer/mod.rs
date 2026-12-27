@@ -736,10 +736,10 @@ impl DrawingLayer {
         frame: &mut DrawingFrame,
     ) -> bool {
         let plot = proj.plot;
-        let (pointer, press, modifiers, focused, now, down, pressed_now, touch_seen, force) =
-            ui.input(|input| {
+        let (pointer, press, modifiers, focused, now, down, pressed_now, touch_seen, force) = ui
+            .input(|input| {
                 let mut touch_event = false;
-                let mut force = None;
+                let mut force: Option<f32> = None;
                 for event in &input.events {
                     if let egui::Event::Touch { force: pressed, .. } = event {
                         touch_event = true;
