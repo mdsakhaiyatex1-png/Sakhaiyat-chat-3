@@ -1,0 +1,2 @@
+fixed: a low timeframe (1m, 5m) asked for while the market is shut — a weekend, a holiday, the hours before it opens — now reaches back to the last trading day instead of drawing nothing, where before only the higher timeframes whose windows still reached a trading day showed candles.
+fixed: with live off, the chart and its indicators answer from the stored year the same way: an indicator added offline runs over the stored candles instead of an empty chart.

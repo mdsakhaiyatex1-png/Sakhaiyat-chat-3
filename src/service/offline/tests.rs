@@ -238,14 +238,80 @@ fn a_short_page_keeps_the_newest_candles_oldest_first() {
             .write_day("EURUSD", day, &day_body(day))
             .expect("written");
     }
-    // A page's window is minutes wide; a day and a bit of minutes back reads the two
-    // newest day files, one candle each here.
+    // A page holds the newest `limit` trading candles: counted in wall-clock minutes the
+    // window reaches back a day and a bit, which holds two of the days' one candle each,
+    // short of the limit — so it widens backwards and the third day answers too.
     let rows = service
         .page("EURUSD", 1_440, DAY + 3 * 3_600_000, None)
-        .expect("two");
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].open_time, DAY - DAY_MS);
-    assert_eq!(rows[1].open_time, DAY);
+        .expect("three");
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].open_time, DAY - 2 * DAY_MS);
+    assert_eq!(rows[1].open_time, DAY - DAY_MS);
+    assert_eq!(rows[2].open_time, DAY);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_window_over_a_closed_market_reaches_back_to_the_last_trading_day() {
+    let _guard = live_guard();
+    let root = temp_root("weekend");
+    let feed = Arc::new(FakeFeed::default());
+    let service = service(&feed, root.clone());
+    // Thursday traded; Friday was a holiday the store holds as its empty marker. The page
+    // is asked on Saturday, when the last sixty wall-clock minutes hold no trade at all:
+    // a one-minute chart must still reach Thursday, offline, from the store alone.
+    service
+        .store
+        .write_day("EURUSD", DAY, &day_body(DAY))
+        .expect("written");
+    service
+        .store
+        .write_day("EURUSD", DAY + DAY_MS, datafeed::EMPTY_DAY)
+        .expect("written");
+    let saturday = DAY + 2 * DAY_MS + 3 * 3_600_000;
+    let rows = service
+        .page("EURUSD", 60, saturday, None)
+        .expect("thursday");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].open_time, DAY);
+    assert!(
+        feed.asked().is_empty(),
+        "live off asks for nothing: {:?}",
+        feed.asked()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_live_window_over_a_closed_market_fills_back_to_the_last_trading_day() {
+    let _guard = live_guard();
+    LIVE.store(true, Ordering::Relaxed);
+    let root = temp_root("weekend-live");
+    let feed = Arc::new(FakeFeed::default());
+    let service = service(&feed, root.clone());
+    // Only Thursday is stored. Friday (a holiday) and the running Saturday answer the
+    // datafeed's missing file, so the widened window is filled day by day until Thursday
+    // is the newest trading day there is.
+    service
+        .store
+        .write_day("EURUSD", DAY, &day_body(DAY))
+        .expect("written");
+    let saturday = DAY + 2 * DAY_MS;
+    feed.with_reply(
+        &datafeed::day_url("EURUSD", saturday, saturday + 3 * 3_600_000),
+        Err(FeedError::Missing),
+    );
+    feed.with_reply(
+        &datafeed::day_url("EURUSD", DAY + DAY_MS, saturday + 3 * 3_600_000),
+        Err(FeedError::Missing),
+    );
+    // One candle asked for: the widened window stops as soon as Thursday's file gives it,
+    // rather than fetching the year behind it.
+    let rows = service
+        .page("EURUSD", 1, saturday + 3 * 3_600_000, None)
+        .expect("thursday");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].open_time, DAY);
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -248,8 +248,46 @@ impl HistoryService {
         now_ms - HISTORY_DAYS * DAY_MS
     }
 
-    /// The candles of `symbol` opening in `[start, before)`, oldest first, no more than
-    /// `limit` of them and none older than a year.
+    /// Fills the days of `[start_ms, end_ms)` the store does not hold from the datafeed,
+    /// appending their candles to `rows`. One failed attempt per pause window: every frame
+    /// asks for a page, and an unreachable network must cost one stall, not one per frame —
+    /// the store's days answer regardless.
+    fn fill_missing_days(
+        &self,
+        instrument: &Instrument,
+        start_ms: i64,
+        end_ms: i64,
+        now_ms: i64,
+        rows: &mut Vec<Kline>,
+    ) -> Result<(), ProviderError> {
+        if !live() {
+            return Ok(());
+        }
+        for day in self.store.missing_days(instrument.id, start_ms, end_ms) {
+            if self.network_paused(now_ms) {
+                break;
+            }
+            match self.fetch_day(instrument, day, now_ms) {
+                Ok(body) => {
+                    self.network_ok();
+                    rows.extend(datafeed::decode_day(&body, day)?);
+                }
+                // A date before the instrument listed: the marker is written, no candles.
+                Err(FeedError::Missing) => {}
+                // The network will not answer: the store's days are the answer today.
+                Err(FeedError::Network(_)) => {
+                    self.network_failed(now_ms);
+                    break;
+                }
+                Err(_) => break,
+            }
+            self.pace();
+        }
+        Ok(())
+    }
+
+    /// The newest `limit` candles of `symbol` opening before `before`, oldest first, none
+    /// older than a year.
     ///
     /// What is in the store is answered at once. With live on, days the store is missing are
     /// filled from the datafeed (paced, and not at all while the network is unreachable — the
@@ -274,29 +312,25 @@ impl HistoryService {
             self.refresh(instrument, now_ms);
         }
         let mut rows = self.store.read_window(instrument.id, window_start, end)?;
-        if live() {
-            for day in self.store.missing_days(instrument.id, window_start, end) {
-                // One failed attempt per pause window: every frame asks for a page, and an
-                // unreachable network must cost one stall, not one per frame.
-                if self.network_paused(now_ms) {
-                    break;
-                }
-                match self.fetch_day(instrument, day, now_ms) {
-                    Ok(body) => {
-                        self.network_ok();
-                        rows.extend(datafeed::decode_day(&body, day)?);
-                    }
-                    // A date before the instrument listed: the marker is written, no candles.
-                    Err(FeedError::Missing) => {}
-                    // The network will not answer: the store's days are the answer today.
-                    Err(FeedError::Network(_)) => {
-                        self.network_failed(now_ms);
-                        break;
-                    }
-                    Err(_) => break,
-                }
-                self.pace();
-            }
+        self.fill_missing_days(instrument, window_start, end, now_ms, &mut rows)?;
+        // The window is counted in wall-clock minutes, but a closed market holds no trades
+        // in it: the newest `limit` minutes of a weekend (or a holiday, or the hours before
+        // a low timeframe's reach opens) are empty, and a one-minute chart would draw
+        // nothing though the store holds the last trading day just behind the gap. Widen
+        // the window backwards, a chunk at a time, until it holds `limit` trading candles
+        // or the year the app keeps runs out — with live off the store's own days are all
+        // it reaches back through, so an offline chart finds its last trading day too.
+        rows.retain(|row| row.open_time >= cap && row.open_time < end);
+        let step = (end - window_start).max(DAY_MS);
+        let mut chunk_end = window_start.div_euclid(DAY_MS) * DAY_MS;
+        while rows.len() < limit && chunk_end > cap {
+            let chunk_start = (chunk_end - step).max(cap);
+            let mut chunk = self
+                .store
+                .read_window(instrument.id, chunk_start, chunk_end)?;
+            self.fill_missing_days(instrument, chunk_start, chunk_end, now_ms, &mut chunk)?;
+            rows.splice(0..0, chunk);
+            chunk_end = chunk_start.div_euclid(DAY_MS) * DAY_MS;
         }
         // The year the app keeps: older candles are pruned as new days arrive, and never
         // looked for here either.
