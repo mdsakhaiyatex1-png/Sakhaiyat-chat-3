@@ -71,6 +71,8 @@ pub(super) struct TextEditing {
     /// Focus has been asked for once: asking again on a touch screen restarts the input
     /// method's composition, which then recommits what was being typed.
     focus_requested: bool,
+    /// The input method has a composition in flight (text typed but not yet committed).
+    ime_composing: bool,
 }
 
 impl TextEditing {
@@ -150,6 +152,7 @@ impl DrawingLayer {
             width,
             focused: false,
             focus_requested: false,
+            ime_composing: false,
         });
         frame.select = Some(vec![id]);
         true
@@ -169,6 +172,7 @@ impl DrawingLayer {
             width,
             focused: false,
             focus_requested: false,
+            ime_composing: false,
         });
     }
 
@@ -241,6 +245,7 @@ impl DrawingLayer {
                 .clamp(TABLE_EDITOR_WIDTH.0, TABLE_EDITOR_WIDTH.1),
             focused: false,
             focus_requested: false,
+            ime_composing: false,
         });
         frame.select = Some(vec![id]);
         true
@@ -500,6 +505,28 @@ impl DrawingLayer {
         // (Shift+Tab the one before).
         let in_table = editing.cell.is_some();
         let (keep, tab, cancel) = ctx.input_mut(|input| {
+            // The soft keyboard's delete key can arrive twice over: once as a key press and
+            // once as the input method shortening its own composition. Together they delete
+            // the composition the field is showing and then receive it again, so the text
+            // comes straight back. While a composition is (or just was) active the key
+            // press is dropped and the composition alone drives the deletion; with no
+            // composition the press is a hardware keyboard's and passes through.
+            let mut ime_seen = false;
+            for event in &input.events {
+                match event {
+                    Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
+                        ime_seen = true;
+                        editing.ime_composing = !text.is_empty();
+                    }
+                    Event::Ime(egui::ImeEvent::Commit(_)) => {
+                        ime_seen = true;
+                        editing.ime_composing = false;
+                    }
+                    Event::Ime(_) => ime_seen = true,
+                    _ => {}
+                }
+            }
+            let swallow_backspace = ime_seen || editing.ime_composing;
             let (mut keep, mut tab) = (false, None);
             input.events.retain(|event| match event {
                 Event::Key {
@@ -520,6 +547,11 @@ impl DrawingLayer {
                     tab = Some(modifiers.shift);
                     false
                 }
+                Event::Key {
+                    key: Key::Backspace,
+                    pressed: true,
+                    ..
+                } if swallow_backspace => false,
                 _ => true,
             });
             (keep, tab, input.key_pressed(Key::Escape))

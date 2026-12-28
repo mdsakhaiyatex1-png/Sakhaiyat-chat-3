@@ -2469,15 +2469,50 @@ fn a_firm_touch_picks_a_line_up_and_carries_it() {
 }
 
 #[test]
-fn a_light_touch_with_a_tool_armed_places_nothing_and_keeps_it_armed() {
+fn a_touch_sliding_past_with_a_tool_armed_places_nothing_and_keeps_it_armed() {
+    let mut rig = Rig::with_tool(Tool::TrendLine);
+    rig.touch(egui::TouchPhase::Start, pos2(200.0, 200.0));
+    rig.touch(egui::TouchPhase::Move, pos2(520.0, 120.0));
+    rig.touch(egui::TouchPhase::End, pos2(520.0, 120.0));
+    rig.settle();
+    assert!(rig.drawings.is_empty(), "a passing touch places nothing");
+    assert!(rig.layer.gesture.is_none(), "and begins no draft");
+    assert_eq!(rig.tool, Tool::TrendLine);
+}
+
+#[test]
+fn a_plain_tap_places_a_trend_line_point_by_point() {
     let mut rig = Rig::with_tool(Tool::TrendLine);
     rig.tap(pos2(200.0, 200.0));
     rig.settle();
     assert!(
         rig.drawings.is_empty(),
-        "a light touch only leaves the tool selected"
+        "one tap is one point, not yet a line"
     );
-    assert_eq!(rig.tool, Tool::TrendLine);
+    assert!(
+        rig.layer.gesture.is_some(),
+        "the draft waits for its second point"
+    );
+    rig.tap(pos2(420.0, 110.0));
+    rig.settle();
+    assert_eq!(rig.drawings.len(), 1, "the second tap completes it");
+    // The first point sits 64 px above the finger, where the crosshair dot was.
+    let anchors = rig.last().anchors();
+    assert_eq!(anchors[0].time_ms, 90_000);
+    assert!((anchors[0].price - 106.4).abs() < 0.01, "{anchors:?}");
+}
+
+#[test]
+fn a_plain_tap_on_a_line_selects_it_without_moving_it() {
+    let mut rig = Rig::new();
+    rig.drawings.push(trend_line(1, false));
+    rig.settle();
+    let before = rig.last().anchors();
+    rig.tap(rig.body(1));
+    rig.settle();
+    assert_eq!(rig.selected, vec![1]);
+    assert_eq!(rig.last().anchors(), before);
+    assert_eq!(rig.undo_steps, 0);
 }
 
 #[test]

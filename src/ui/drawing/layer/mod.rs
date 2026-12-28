@@ -66,12 +66,16 @@ const MIN_DRAG: f32 = 64.0;
 /// shows exactly where the tool will land. The finger can then steer the point from below
 /// the way a mouse steers it from the side.
 const TOUCH_POINT_OFFSET: f32 = 64.0;
+/// How far (px) a touch may move from where it went down and still be a tap when it lifts:
+/// a tap is a deliberate press in place, however light — the touch screen's ordinary click —
+/// while a finger passing over the plot travels much further than this before it lifts.
+const TAP_SLOP: f32 = 24.0;
 /// How long (s) a touch must be held (nearly) still to count as a firm press on the plot:
 /// a touch screen has no click a mouse has, and a finger merely passing over a drawing or
 /// sliding across the plot must not pick it up or put an anchor down — only a press held
 /// firmly does. Shorter than egui's long touch (0.8 s), so the press is the drawing's
 /// before it could be read as a right-click.
-const STRONG_TOUCH_HOLD: f64 = 0.25;
+const STRONG_TOUCH_HOLD: f64 = 0.2;
 /// How far (px) a held touch may wander from where it went down and still be the same
 /// firm press: a finger held on glass drifts, and the magnet takes the anchor to a bar
 /// either way. Further than this before the hold is a slide, and the plot keeps it.
@@ -653,6 +657,15 @@ impl DrawingLayer {
         self.press_watch.as_ref().is_some_and(|watch| watch.fired)
     }
 
+    /// The press in progress, if it lifts now, is a tap: it never strayed far from where it
+    /// went down. A tap is deliberate however light it was; a finger passing over the plot
+    /// has travelled far past `TAP_SLOP` by the time it lifts.
+    fn press_was_tap(&self) -> bool {
+        self.press_watch
+            .as_ref()
+            .is_some_and(|watch| watch.farthest <= TAP_SLOP)
+    }
+
     /// The cached screen shape of `drawing` under `proj`, built if it is new or changed.
     fn screen(&mut self, drawing: &Drawing, proj: &Projection) -> Option<Arc<Screen>> {
         let key = proj.key();
@@ -928,12 +941,24 @@ impl DrawingLayer {
                 .filter(|point| plot.contains(*point))
         {
             // A firm touch acted when it turned firm, not now: its release is no second
-            // click. A touch that never turned firm reaches `click` unstrong, where a
-            // light touch neither picks a drawing up nor puts an anchor down. A mouse
-            // click is deliberate and counts as strong, as it always did.
+            // click. A touch that never turned firm reaches `click` as a tap when it lifted
+            // near where it went down — a deliberate press however light, and the touch
+            // screen's ordinary click. A touch that travelled (a finger passing over the
+            // plot) reaches it unstrong, and picks nothing up and puts nothing down. A mouse
+            // click counts as strong, as it always did.
             if !self.press_fired() {
                 let double = response.double_clicked() || response.triple_clicked();
-                let strong = !self.press_is_touch();
+                let strong = !self.press_is_touch() || self.press_was_tap();
+                // A tap places its point above the finger, like a firm touch does; taps
+                // that act on what is under the finger (text, a cell) keep the finger's place.
+                let point = if self.press_is_touch()
+                    && (frame.tool != Tool::Cursor
+                        || matches!(self.gesture, Some(Gesture::Draft(_))))
+                {
+                    point + touch_offset
+                } else {
+                    point
+                };
                 self.click(point, modifiers, double, frame, proj, strong);
             }
         }
@@ -1399,8 +1424,9 @@ impl DrawingLayer {
     }
 
     /// A click at `point`, where `strong` says the press was deliberate in the touch sense:
-    /// a mouse click always is, a touch only when it turned firm (see `strong_press`, which
-    /// calls this at the moment of firmness). An unstrong touch places nothing and picks
+    /// a mouse click always is; a touch is, when it turned firm or lifted as a tap (see
+    /// `strong_press`, which calls this at the moment of firmness). An unstrong touch places
+    /// nothing and picks
     /// nothing up — but the plain tap's own business (a table cell, a text place, a pin's
     /// note, letting go of the selection on empty plot) is still a tap's to do.
     fn click(

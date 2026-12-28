@@ -732,18 +732,18 @@ fn every_emoji_a_signpost_offers_is_one_the_apps_fonts_can_draw() {
 }
 
 #[test]
-fn a_light_touch_on_text_does_not_open_its_editor_but_a_firm_one_does() {
+fn a_sliding_touch_on_text_does_not_open_its_editor_but_a_tap_does() {
     let (mut rig, id) = placed(Tool::Text);
     let place = text_place(&rig, id);
-    rig.tap(place);
+    rig.touch(egui::TouchPhase::Start, place);
+    rig.touch(egui::TouchPhase::Move, place + vec2(240.0, -80.0));
+    rig.touch(egui::TouchPhase::End, place + vec2(240.0, -80.0));
     rig.settle();
     assert!(
         !rig.layer.is_editing_text(),
-        "a light touch must not bring the keyboard up"
+        "a touch sliding past must not bring the keyboard up"
     );
-    rig.firm_touch(place);
-    assert!(
-        rig.layer.is_editing_text(),
-        "a firm touch on the text edits it"
-    );
+    rig.tap(place);
+    rig.settle();
+    assert!(rig.layer.is_editing_text(), "a tap on the text edits it");
 }
