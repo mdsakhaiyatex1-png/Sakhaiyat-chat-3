@@ -743,6 +743,8 @@ fn a_sliding_touch_on_text_does_not_open_its_editor_but_a_tap_does() {
         !rig.layer.is_editing_text(),
         "a touch sliding past must not bring the keyboard up"
     );
+    // The slide carried the drawing with it; aim at where its text is now.
+    let place = text_place(&rig, id);
     rig.tap(place);
     rig.settle();
     assert!(rig.layer.is_editing_text(), "a tap on the text edits it");
