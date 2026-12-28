@@ -61,22 +61,27 @@ const BRUSH_MIN_STEP: f32 = 1.5;
 /// finger merely touching the plot, and a touch places nothing — the first anchor waits
 /// for a click, later ones for a click or a drag that really travels.
 const MIN_DRAG: f32 = 64.0;
+/// How far (px) above the finger a touch's point sits while a tool is placed: the finger
+/// covers the spot it touches, so the point is lifted clear of it and the crosshair dot
+/// shows exactly where the tool will land. The finger can then steer the point from below
+/// the way a mouse steers it from the side.
+const TOUCH_POINT_OFFSET: f32 = 64.0;
 /// How long (s) a touch must be held (nearly) still to count as a firm press on the plot:
 /// a touch screen has no click a mouse has, and a finger merely passing over a drawing or
 /// sliding across the plot must not pick it up or put an anchor down — only a press held
 /// firmly does. Shorter than egui's long touch (0.8 s), so the press is the drawing's
 /// before it could be read as a right-click.
-const STRONG_TOUCH_HOLD: f64 = 0.45;
+const STRONG_TOUCH_HOLD: f64 = 0.25;
 /// How far (px) a held touch may wander from where it went down and still be the same
 /// firm press: a finger held on glass drifts, and the magnet takes the anchor to a bar
 /// either way. Further than this before the hold is a slide, and the plot keeps it.
-const STRONG_TOUCH_SLOP: f32 = 24.0;
+const STRONG_TOUCH_SLOP: f32 = 48.0;
 /// How much harder (force, 0…1) than at its start a touch must press to count as firm at
 /// once, on a screen that reports force: rising from the press's own start keeps a screen
 /// that always reports full force on the hold path above instead of firing on any touch.
-const STRONG_TOUCH_FORCE_RISE: f32 = 0.3;
+const STRONG_TOUCH_FORCE_RISE: f32 = 0.15;
 /// The least force (0…1) the harder press must reach, beside the rise above.
-const STRONG_TOUCH_FORCE_MIN: f32 = 0.6;
+const STRONG_TOUCH_FORCE_MIN: f32 = 0.5;
 /// A drawing whose anchors all lie within this many px of its first is not made.
 const MIN_EXTENT: f32 = 2.0;
 /// A click this near (px) the first vertex of an open shape closes it.
@@ -528,6 +533,9 @@ pub(in crate::ui) struct DrawingLayer {
     textures: draw::Textures,
     /// Where the pointer was on the plot last frame, for the picture waiting to be placed.
     pointer: Option<Pos2>,
+    /// The anchor the tool being placed (or the draft being drawn) would take at the pointer
+    /// this frame: where the placement crosshair's dot sits.
+    cursor_anchor: Option<Anchor>,
     /// The right-click menu, while it is open.
     menu: Option<menu::MenuState>,
     /// The frame the layer last ran on: a gap means the card was not shown, and a gesture
@@ -762,6 +770,7 @@ impl DrawingLayer {
             });
 
         self.pointer = pointer.filter(|point| plot.contains(*point));
+        self.cursor_anchor = None;
         // A gesture must not outlive the conditions it began under: the card going unseen
         // (another tab), the window losing focus, or the tool being switched.
         let frame_nr = ui.ctx().cumulative_frame_nr();
@@ -833,6 +842,16 @@ impl DrawingLayer {
                 watch.farthest = watch.farthest.max(point.distance(watch.origin));
             }
         }
+        // A touch places its point above the finger, where the eye can see it land. Only
+        // while a tool is armed or a draft is being drawn out: picking up and carrying a
+        // placed drawing keeps the finger's own place.
+        let touch_offset = if self.press_is_touch()
+            && (frame.tool != Tool::Cursor || matches!(self.gesture, Some(Gesture::Draft(_))))
+        {
+            egui::vec2(0.0, -TOUCH_POINT_OFFSET)
+        } else {
+            egui::Vec2::ZERO
+        };
         let firm_at = match (&self.press_watch, pointer) {
             (Some(watch), Some(point))
                 if down
@@ -845,7 +864,7 @@ impl DrawingLayer {
                     })) || (now - watch.since >= STRONG_TOUCH_HOLD
                         && watch.farthest <= STRONG_TOUCH_SLOP)) =>
             {
-                Some(point)
+                Some(point + touch_offset)
             }
             _ => None,
         };
@@ -883,6 +902,11 @@ impl DrawingLayer {
         if response.dragged_by(primary)
             && let Some(point) = pointer
         {
+            let point = if matches!(self.gesture, Some(Gesture::Draft(_))) {
+                point + touch_offset
+            } else {
+                point
+            };
             self.continue_drag(proj.clamp(point), modifiers, frame, proj);
         }
         let mut finished = false;
@@ -894,7 +918,7 @@ impl DrawingLayer {
             let at = response
                 .interact_pointer_pos()
                 .or(pointer)
-                .map(|point| proj.clamp(point));
+                .map(|point| proj.clamp(point + touch_offset));
             self.finish_drag(at, modifiers, frame, proj);
         }
         if response.clicked()
@@ -922,7 +946,7 @@ impl DrawingLayer {
                 .interact_pointer_pos()
                 .or(pointer)
                 .or_else(|| self.press_watch.as_ref().map(|watch| watch.origin))
-                .map(|point| proj.clamp(point));
+                .map(|point| proj.clamp(point + touch_offset));
             self.finish_drag(at, modifiers, frame, proj);
         }
         // While a firm touch holds a gesture, the long touch that follows is not also a
@@ -948,9 +972,30 @@ impl DrawingLayer {
             && let Some(point) = pointer.filter(|point| plot.contains(*point))
         {
             let first = draft.placed.first().map(|anchor| proj.point(*anchor));
+            let point = point + touch_offset;
             let point = constrained(draft.tool, first, point, modifiers.shift);
             draft.rubber = Self::anchor_for(draft.tool, point, modifiers, frame, proj);
         }
+
+        // Where the placement dot sits this frame, for the crosshair: the anchor the tool
+        // being armed (or the draft being drawn) would take at the pointer, lifted above
+        // a touch.
+        let placing = match &self.gesture {
+            Some(Gesture::Draft(draft)) => Some(draft.tool),
+            Some(_) => None,
+            None => (frame.tool != Tool::Cursor).then_some(frame.tool),
+        };
+        self.cursor_anchor = placing
+            .zip(pointer.filter(|point| plot.contains(*point)))
+            .map(|(tool, point)| {
+                Self::anchor_for(
+                    tool,
+                    proj.clamp(point + touch_offset),
+                    modifiers,
+                    frame,
+                    proj,
+                )
+            });
 
         if !down {
             self.press_watch = None;
@@ -997,7 +1042,21 @@ impl DrawingLayer {
             }
             Some(_) => {}
             None => {
-                if frame.tool == Tool::Cursor || frame.tool.spec().placement != Placement::Single {
+                if frame.tool == Tool::Cursor {
+                    // A firm touch on a table cell or on text edits it, as a deliberate mouse
+                    // click does; anywhere else it picks the drawing up.
+                    if !modifiers.shift
+                        && let Some((id, row, column)) = self.table_cell_at(frame, point, proj)
+                    {
+                        self.begin_cell_edit(id, row, column, None, frame, proj);
+                    } else if !modifiers.shift
+                        && let Some(id) = self.text_at(frame, point)
+                    {
+                        self.begin_text_edit(id, frame, proj);
+                    } else {
+                        self.begin_drag(point, modifiers, frame, proj);
+                    }
+                } else if frame.tool.spec().placement != Placement::Single {
                     self.begin_drag(point, modifiers, frame, proj);
                 } else {
                     self.click(point, modifiers, false, frame, proj, true);
@@ -1400,7 +1459,8 @@ impl DrawingLayer {
                 }
                 // A click on the text place of the one selected drawing edits its text, ahead of
                 // whatever line the text sits on.
-                if !modifiers.shift
+                if strong
+                    && !modifiers.shift
                     && let Some(id) = self.text_at(frame, point)
                     && self.begin_text_edit(id, frame, proj)
                 {
@@ -1759,10 +1819,18 @@ impl DrawingLayer {
         if let Some(Gesture::Draft(draft)) = &gesture {
             self.paint_draft(&clipped, proj, frame, draft);
         }
+        // The placement guides: dashed lines through the point the tool will take, and the
+        // dot itself, so the landing spot is visible clear of the finger.
+        if let Some(anchor) = self.cursor_anchor {
+            draw::placement_crosshair(&clipped, proj, anchor);
+        }
         // The picture waiting to be placed follows the pointer, faint, where a click would put it.
         if frame.tool.caps().has(Caps::CONTENT)
             && let Some(content) = &frame.pending_content
-            && let Some(point) = self.pointer
+            && let Some(point) = self
+                .cursor_anchor
+                .map(|anchor| proj.point(anchor))
+                .or(self.pointer)
         {
             match content {
                 crate::model::annotation::image_content::Content::Image(picture) => {

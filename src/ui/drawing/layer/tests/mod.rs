@@ -2490,9 +2490,10 @@ fn a_firm_touch_places_a_trend_line_on_the_candles_it_touches() {
     rig.settle();
     assert_eq!(rig.drawings.len(), 1);
     let anchors = rig.last().anchors();
-    // x=240 sits between bars 1 and 2; the magnet takes the point to bar 2's column.
+    // x=240 sits between bars 1 and 2; the finger at y=200 places its point 64 px above,
+    // at y=136 (price 106.4), and the magnet takes that to bar 2's close (105).
     assert_eq!(anchors[0].time_ms, 120_000);
-    assert!((anchors[0].price - 100.0).abs() < 1e-6, "{anchors:?}");
+    assert!((anchors[0].price - 105.0).abs() < 1e-6, "{anchors:?}");
     assert_eq!(anchors[1].time_ms, 240_000);
     assert!((anchors[1].price - 110.0).abs() < 1e-6, "{anchors:?}");
 }

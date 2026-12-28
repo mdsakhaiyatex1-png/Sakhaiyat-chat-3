@@ -68,6 +68,9 @@ pub(super) struct TextEditing {
     width: f32,
     /// The field has had the keyboard at least once, so losing it means the user left.
     focused: bool,
+    /// Focus has been asked for once: asking again on a touch screen restarts the input
+    /// method's composition, which then recommits what was being typed.
+    focus_requested: bool,
 }
 
 impl TextEditing {
@@ -109,6 +112,16 @@ impl DrawingLayer {
         frame: &mut DrawingFrame,
         proj: &Projection,
     ) -> bool {
+        // Already editing this drawing's text: a tap on the text while the editor is open
+        // must not restart the edit from the stored text — that would throw away what was
+        // typed, and the input method would then commit it all over again.
+        if self
+            .text_edit
+            .as_ref()
+            .is_some_and(|editing| editing.id == id && editing.cell.is_none())
+        {
+            return true;
+        }
         let Some(drawing) = frame
             .drawings
             .iter()
@@ -136,6 +149,7 @@ impl DrawingLayer {
             anchor,
             width,
             focused: false,
+            focus_requested: false,
         });
         frame.select = Some(vec![id]);
         true
@@ -154,6 +168,7 @@ impl DrawingLayer {
             anchor,
             width,
             focused: false,
+            focus_requested: false,
         });
     }
 
@@ -182,6 +197,14 @@ impl DrawingLayer {
         frame: &mut DrawingFrame,
         proj: &Projection,
     ) -> bool {
+        // Already editing this cell (see `begin_text_edit`).
+        if self
+            .text_edit
+            .as_ref()
+            .is_some_and(|editing| editing.id == id && editing.cell == Some((row, column)))
+        {
+            return true;
+        }
         let Some(drawing) = frame
             .drawings
             .iter()
@@ -217,6 +240,7 @@ impl DrawingLayer {
                 .width()
                 .clamp(TABLE_EDITOR_WIDTH.0, TABLE_EDITOR_WIDTH.1),
             focused: false,
+            focus_requested: false,
         });
         frame.select = Some(vec![id]);
         true
@@ -555,7 +579,8 @@ impl DrawingLayer {
                                 .frame(egui::Frame::NONE)
                                 .hint_text(tr!("Add text")),
                         );
-                        if !editing.focused {
+                        if !editing.focus_requested {
+                            editing.focus_requested = true;
                             response.request_focus();
                         }
                         if response.has_focus() {
@@ -567,6 +592,7 @@ impl DrawingLayer {
         if cancel {
             // Escape is spent on this: it must not also deselect the drawing.
             frame.escape_consumed = true;
+            ctx.memory_mut(|memory| memory.surrender_focus(field));
             return;
         }
         if keep || left || tab.is_some() {
@@ -606,6 +632,9 @@ impl DrawingLayer {
                     drawing,
                 });
             }
+            // Let the field go for good: a focus left behind would keep the input method's
+            // half-typed composition alive and commit it into the next field that opens.
+            ctx.memory_mut(|memory| memory.surrender_focus(field));
             return;
         }
         self.text_edit = Some(editing);

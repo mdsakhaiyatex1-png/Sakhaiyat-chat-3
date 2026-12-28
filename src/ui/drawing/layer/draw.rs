@@ -5,18 +5,18 @@
 use super::Projection;
 use super::shape::{HandleSpot, LabelLook, LabelPlace, Screen, Tag, TextPlace};
 use crate::i18n::tr;
-use crate::model::Drawing;
 use crate::model::chart::kind::LineDash;
 use crate::model::drawings::style::{
     DrawingStyle, HorizontalAlign, TextOrientation, TextStyle, VerticalAlign,
 };
+use crate::model::{Anchor, Drawing};
 use crate::ui::chart::canvas::CanvasStyle;
 use crate::ui::chart::canvas::{dash_pattern, dashed};
 use crate::ui::chart::price_text;
 use crate::ui::drawing::geometry as geo;
 use crate::ui::drawing::geometry::line as lines;
 use crate::ui::drawing::render::{ArrowReadout, HANDLE_RADIUS};
-use crate::ui::{chart::series, theme};
+use crate::ui::{chart::series, kit, theme};
 use eframe::egui::{
     self, Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind,
     epaint::TextShape, pos2, vec2,
@@ -1181,4 +1181,27 @@ pub(super) fn paint_locked_frame(painter: &Painter, bounds: Rect, color: Color32
         Stroke::new(1.0, theme::with_alpha_byte(color, 120)),
         StrokeKind::Outside,
     );
+}
+
+/// The guides a tool being placed is aimed by: dashed lines through `anchor` spanning the
+/// plot, and the dot the tool will take there — the landing spot, visible clear of the
+/// finger that is steering it.
+pub(super) fn placement_crosshair(painter: &Painter, proj: &Projection, anchor: Anchor) {
+    let point = proj.point(anchor);
+    let plot = proj.plot;
+    let stroke = Stroke::new(1.0, theme::with_alpha_byte(kit::ACCENT, 170));
+    painter.add(Shape::dashed_line(
+        &[pos2(point.x, plot.top()), pos2(point.x, plot.bottom())],
+        stroke,
+        6.0,
+        4.0,
+    ));
+    painter.add(Shape::dashed_line(
+        &[pos2(plot.left(), point.y), pos2(plot.right(), point.y)],
+        stroke,
+        6.0,
+        4.0,
+    ));
+    painter.circle_filled(point, 3.5, kit::ACCENT);
+    painter.circle_stroke(point, 3.5, Stroke::new(1.25, Color32::WHITE));
 }
