@@ -52,7 +52,6 @@ use eframe::egui::{self, Color32, CursorIcon, Painter, PointerButton, Pos2, Rect
 use shape::Screen;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
 pub(in crate::ui) use text::TextMeasure;
 
 /// Brush samples closer than this (px) to the previous one are dropped.
@@ -66,26 +65,6 @@ const MIN_DRAG: f32 = 64.0;
 /// shows exactly where the tool will land. The finger can then steer the point from below
 /// the way a mouse steers it from the side.
 const TOUCH_POINT_OFFSET: f32 = 64.0;
-/// How far (px) a touch may move from where it went down and still be a tap when it lifts:
-/// a tap is a deliberate press in place, however light — the touch screen's ordinary click —
-/// while a finger passing over the plot travels much further than this before it lifts.
-const TAP_SLOP: f32 = 24.0;
-/// How long (s) a touch must be held (nearly) still to count as a firm press on the plot:
-/// a touch screen has no click a mouse has, and a finger merely passing over a drawing or
-/// sliding across the plot must not pick it up or put an anchor down — only a press held
-/// firmly does. Shorter than egui's long touch (0.8 s), so the press is the drawing's
-/// before it could be read as a right-click.
-const STRONG_TOUCH_HOLD: f64 = 0.2;
-/// How far (px) a held touch may wander from where it went down and still be the same
-/// firm press: a finger held on glass drifts, and the magnet takes the anchor to a bar
-/// either way. Further than this before the hold is a slide, and the plot keeps it.
-const STRONG_TOUCH_SLOP: f32 = 48.0;
-/// How much harder (force, 0…1) than at its start a touch must press to count as firm at
-/// once, on a screen that reports force: rising from the press's own start keeps a screen
-/// that always reports full force on the hold path above instead of firing on any touch.
-const STRONG_TOUCH_FORCE_RISE: f32 = 0.15;
-/// The least force (0…1) the harder press must reach, beside the rise above.
-const STRONG_TOUCH_FORCE_MIN: f32 = 0.5;
 /// A drawing whose anchors all lie within this many px of its first is not made.
 const MIN_EXTENT: f32 = 2.0;
 /// A click this near (px) the first vertex of an open shape closes it.
@@ -132,10 +111,6 @@ pub struct DrawingFrame<'a> {
     /// The values tooltip has the press, so the long touch that follows it is not also a
     /// right-click. Set by the card, which knows whether it does.
     pub long_press_values: bool,
-    /// A firm touch is holding a drawing (or dragging a draft out), so the long touch that
-    /// follows it is not also a right-click: neither this layer's menu nor the card's
-    /// put-the-tool-down may take the press the drawing gesture owns. Set by the layer.
-    pub strong_touch: bool,
     // Outputs.
     pub commands: Vec<DrawingCommand>,
     /// `Some(x)` means set the selection to `x` (`Some(vec![])` clears it).
@@ -206,7 +181,6 @@ impl<'a> DrawingFrame<'a> {
             preview: None,
             cursor: CursorMode::Cross,
             long_press_values: false,
-            strong_touch: false,
             commands: Vec::new(),
             select: None,
             escape_consumed: false,
@@ -290,9 +264,7 @@ impl<'a> DrawingFrame<'a> {
     /// Whether `response` is a right-click the chart is to answer. A long touch is egui's
     /// right-click, and when it shows the values it is not also a menu.
     pub(in crate::ui) fn is_menu_click(&self, response: &Response) -> bool {
-        !self.strong_touch
-            && response.secondary_clicked()
-            && !(self.long_press_values && response.long_touched())
+        response.secondary_clicked() && !(self.long_press_values && response.long_touched())
     }
 
     /// The pointer erases drawings.
@@ -465,27 +437,9 @@ struct Draft {
     /// Where this drag's button went down. A drag that ends near it is a touch, not a
     /// gesture, and places nothing.
     press: Pos2,
-}
-
-/// One primary press, watched for the firm touch a touch screen needs before a drawing may
-/// be picked up or put down. A mouse press is never watched into firmness: its click and
-/// drag are deliberate already, and they behave exactly as they always did.
-struct PressWatch {
-    /// Where the button went down.
-    origin: Pos2,
-    /// When it went down (input time, seconds).
-    since: f64,
-    /// The press came from a touch screen (a touch is under way, or touch events arrived).
-    touch: bool,
-    /// The furthest the pointer has strayed from `origin` during this press.
-    farthest: f32,
-    /// The force the press began with, where the screen reports one.
-    force_start: Option<f32>,
-    /// The hardest the press has borne since.
-    force_peak: f32,
-    /// The firm press has acted: on a touch the pick or placement happened then, so the
-    /// release that follows must not act a second time.
-    fired: bool,
+    /// How many of `placed` were already there when this drag began: a touch that slides
+    /// and lifts puts nothing down, so the drag's anchor is given back to this count.
+    base: usize,
 }
 
 /// A placed drawing being moved or reshaped. Every drawing it touches commits together, so a
@@ -511,8 +465,9 @@ struct CacheEntry {
 #[derive(Default)]
 pub(in crate::ui) struct DrawingLayer {
     gesture: Option<Gesture>,
-    /// The primary press in progress, if one is being watched for a firm touch.
-    press_watch: Option<PressWatch>,
+    /// The press in progress came from a touch screen: its points sit above the finger,
+    /// and a slide that lifts places no anchor (a tap does).
+    touch_press: bool,
     /// The Eraser's sweep: what the pointer has passed over since the press.
     sweep: Option<erase::Sweep>,
     /// The Eraser is over a locked drawing, which it leaves alone.
@@ -644,26 +599,6 @@ impl DrawingLayer {
     /// Drops whatever gesture is in progress without committing anything.
     fn abort(&mut self) {
         self.gesture = None;
-        self.press_watch = None;
-    }
-
-    /// The press in progress arrived by touch (on a screen that has watch over it).
-    fn press_is_touch(&self) -> bool {
-        self.press_watch.as_ref().is_some_and(|watch| watch.touch)
-    }
-
-    /// The firm touch of the press in progress has already acted.
-    fn press_fired(&self) -> bool {
-        self.press_watch.as_ref().is_some_and(|watch| watch.fired)
-    }
-
-    /// The press in progress, if it lifts now, is a tap: it never strayed far from where it
-    /// went down. A tap is deliberate however light it was; a finger passing over the plot
-    /// has travelled far past `TAP_SLOP` by the time it lifts.
-    fn press_was_tap(&self) -> bool {
-        self.press_watch
-            .as_ref()
-            .is_some_and(|watch| watch.farthest <= TAP_SLOP)
     }
 
     /// The cached screen shape of `drawing` under `proj`, built if it is new or changed.
@@ -757,28 +692,20 @@ impl DrawingLayer {
         frame: &mut DrawingFrame,
     ) -> bool {
         let plot = proj.plot;
-        let (pointer, press, modifiers, focused, now, down, pressed_now, touch_seen, force) = ui
-            .input(|input| {
-                let mut touch_event = false;
-                let mut force: Option<f32> = None;
-                for event in &input.events {
-                    if let egui::Event::Touch { force: pressed, .. } = event {
-                        touch_event = true;
-                        if let Some(pressed) = pressed {
-                            force = Some(force.map_or(*pressed, |peak| peak.max(*pressed)));
-                        }
-                    }
-                }
+        let (pointer, press, modifiers, focused, down, pressed_now, touch_seen) =
+            ui.input(|input| {
+                let touch_event = input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Touch { .. }));
                 (
                     input.pointer.latest_pos(),
                     input.pointer.press_origin(),
                     input.modifiers,
                     input.focused,
-                    input.time,
                     input.pointer.primary_down(),
                     input.pointer.primary_pressed(),
                     touch_event || input.any_touches(),
-                    force,
                 )
             });
 
@@ -829,87 +756,31 @@ impl DrawingLayer {
             self.hover = self.hit_test(frame, point, proj, true);
         }
 
-        // Watch the press for a firm touch. A touch only picks a drawing up or puts an
-        // anchor (or a whole one-point drawing) down once it is firm — held still long
-        // enough, or pressed harder than it began — so a finger passing over a drawing, or
-        // sliding across the plot to pan it, never disturbs either. When the touch turns
-        // firm the gesture begins then and there, under the finger, and the release that
-        // follows is the gesture's end, not a second act.
-        if pressed_now {
-            self.press_watch = Some(PressWatch {
-                origin: press.or(pointer).unwrap_or(Pos2::ZERO),
-                since: now,
-                touch: touch_seen,
-                farthest: 0.0,
-                force_start: force,
-                force_peak: force.unwrap_or(0.0),
-                fired: false,
-            });
-        } else if let Some(watch) = &mut self.press_watch {
-            watch.touch |= touch_seen;
-            if let Some(force) = force {
-                watch.force_start.get_or_insert(force);
-                watch.force_peak = watch.force_peak.max(force);
-            }
-            if let Some(point) = pointer {
-                watch.farthest = watch.farthest.max(point.distance(watch.origin));
-            }
+        if pressed_now && touch_seen {
+            self.touch_press = true;
         }
         // A touch places its point above the finger, where the eye can see it land. Only
         // while a tool is armed or a draft is being drawn out: picking up and carrying a
         // placed drawing keeps the finger's own place.
-        let touch_offset = if self.press_is_touch()
+        let touch_offset = if self.touch_press
             && (frame.tool != Tool::Cursor || matches!(self.gesture, Some(Gesture::Draft(_))))
         {
             egui::vec2(0.0, -TOUCH_POINT_OFFSET)
         } else {
             egui::Vec2::ZERO
         };
-        let firm_at = match (&self.press_watch, pointer) {
-            (Some(watch), Some(point))
-                if down
-                    && watch.touch
-                    && !watch.fired
-                    && plot.contains(point)
-                    && ((watch.force_start.is_some_and(|start| {
-                        watch.force_peak >= STRONG_TOUCH_FORCE_MIN
-                            && watch.force_peak - start >= STRONG_TOUCH_FORCE_RISE
-                    })) || (now - watch.since >= STRONG_TOUCH_HOLD
-                        && watch.farthest <= STRONG_TOUCH_SLOP)) =>
-            {
-                Some(point + touch_offset)
-            }
-            _ => None,
-        };
-        if let Some(watch) = &mut self.press_watch
-            && watch.touch
-            && !watch.fired
-            && down
-        {
-            // A finger held still sends no further events: wake for the rest of the hold
-            // so the firm press fires on time, not when the finger next moves.
-            let remaining = STRONG_TOUCH_HOLD - (now - watch.since);
-            if remaining > 0.0 {
-                ui.ctx()
-                    .request_repaint_after(Duration::from_secs_f64(remaining));
-            }
-        }
-        if let Some(point) = firm_at {
-            if let Some(watch) = &mut self.press_watch {
-                watch.fired = true;
-            }
-            self.strong_press(proj.clamp(point), modifiers, frame, proj);
-        }
 
         let primary = PointerButton::Primary;
-        if response.drag_started_by(primary) && !self.press_is_touch() {
-            let began = press.filter(|point| plot.contains(*point));
+        if response.drag_started_by(primary) {
+            let began = press
+                .filter(|point| plot.contains(*point))
+                .map(|point| point + touch_offset);
             if let Some(point) = began {
                 self.begin_drag(point, modifiers, frame, proj);
             } else if matches!(&self.gesture, Some(Gesture::Draft(_)))
                 && let Some(point) = press
             {
-                self.begin_press_in_draft(point);
+                self.begin_press_in_draft(point + touch_offset);
             }
         }
         if response.dragged_by(primary)
@@ -922,9 +793,7 @@ impl DrawingLayer {
             };
             self.continue_drag(proj.clamp(point), modifiers, frame, proj);
         }
-        let mut finished = false;
         if response.drag_stopped_by(primary) {
-            finished = true;
             self.cancelled_drag = false;
             // A touch has no latest position by the time the finger lifts; the interaction
             // still holds where it ended, which is where a released anchor belongs.
@@ -940,48 +809,18 @@ impl DrawingLayer {
                 .or(pointer)
                 .filter(|point| plot.contains(*point))
         {
-            // A firm touch acted when it turned firm, not now: its release is no second
-            // click. A touch that never turned firm reaches `click` as a tap when it lifted
-            // near where it went down — a deliberate press however light, and the touch
-            // screen's ordinary click. A touch that travelled (a finger passing over the
-            // plot) reaches it unstrong, and picks nothing up and puts nothing down. A mouse
-            // click counts as strong, as it always did.
-            if !self.press_fired() {
-                let double = response.double_clicked() || response.triple_clicked();
-                let strong = !self.press_is_touch() || self.press_was_tap();
-                // A tap places its point above the finger, like a firm touch does; taps
-                // that act on what is under the finger (text, a cell) keep the finger's place.
-                let point = if self.press_is_touch()
-                    && (frame.tool != Tool::Cursor
-                        || matches!(self.gesture, Some(Gesture::Draft(_))))
-                {
-                    point + touch_offset
-                } else {
-                    point
-                };
-                self.click(point, modifiers, double, frame, proj, strong);
-            }
+            let double = response.double_clicked() || response.triple_clicked();
+            // A tap places its point above the finger; taps that act on what is under the
+            // finger (text, a cell) keep the finger's own place.
+            let point = if self.touch_press
+                && (frame.tool != Tool::Cursor || matches!(self.gesture, Some(Gesture::Draft(_))))
+            {
+                point + touch_offset
+            } else {
+                point
+            };
+            self.click(point, modifiers, double, frame, proj);
         }
-        // A firm touch held still and then lifted never became egui's drag (it is still
-        // within the click's time and distance), so no `drag_stopped` finishes the gesture
-        // it began: finish it here, at the finger's last place — the held point itself
-        // when nothing moved.
-        if self.press_fired() && !down && !finished && self.gesture.is_some() {
-            let at = response
-                .interact_pointer_pos()
-                .or(pointer)
-                .or_else(|| self.press_watch.as_ref().map(|watch| watch.origin))
-                .map(|point| proj.clamp(point + touch_offset));
-            self.finish_drag(at, modifiers, frame, proj);
-        }
-        // While a firm touch holds a gesture, the long touch that follows is not also a
-        // right-click: the drawing keeps the press. A draft waiting for its next anchor
-        // keeps the old way, where holding finishes an open shape instead of placing on.
-        frame.strong_touch = self.press_fired()
-            && matches!(
-                &self.gesture,
-                Some(Gesture::Edit(_)) | Some(Gesture::Draft(Draft { dragging: true, .. }))
-            );
         if frame.is_menu_click(response)
             && let Some(point) = response
                 .interact_pointer_pos()
@@ -1023,7 +862,7 @@ impl DrawingLayer {
             });
 
         if !down {
-            self.press_watch = None;
+            self.touch_press = false;
         }
         self.set_cursor(ui, pointer.filter(|_| response.hovered()), frame, plot);
         self.claims_drag()
@@ -1047,47 +886,6 @@ impl DrawingLayer {
             return snapped;
         }
         proj.anchor(point)
-    }
-
-    /// A firm touch has landed at `point`: the press the mouse makes with a click, made by
-    /// holding. A draft waiting for its next anchor takes it where the finger held (and
-    /// commits if that completes it); with nothing waiting, the cursor picks what is under
-    /// the finger up and drags it from here, a one-point tool is put down whole, and every
-    /// other tool begins its drag-out shape or stroke here, exactly as a mouse press does.
-    fn strong_press(
-        &mut self,
-        point: Pos2,
-        modifiers: egui::Modifiers,
-        frame: &mut DrawingFrame,
-        proj: &Projection,
-    ) {
-        match &self.gesture {
-            Some(Gesture::Draft(draft)) if !draft.dragging => {
-                self.click(point, modifiers, false, frame, proj, true);
-            }
-            Some(_) => {}
-            None => {
-                if frame.tool == Tool::Cursor {
-                    // A firm touch on a table cell or on text edits it, as a deliberate mouse
-                    // click does; anywhere else it picks the drawing up.
-                    if !modifiers.shift
-                        && let Some((id, row, column)) = self.table_cell_at(frame, point, proj)
-                    {
-                        self.begin_cell_edit(id, row, column, None, frame, proj);
-                    } else if !modifiers.shift
-                        && let Some(id) = self.text_at(frame, point)
-                    {
-                        self.begin_text_edit(id, frame, proj);
-                    } else {
-                        self.begin_drag(point, modifiers, frame, proj);
-                    }
-                } else if frame.tool.spec().placement != Placement::Single {
-                    self.begin_drag(point, modifiers, frame, proj);
-                } else {
-                    self.click(point, modifiers, false, frame, proj, true);
-                }
-            }
-        }
     }
 
     fn handle_keys(
@@ -1245,6 +1043,7 @@ impl DrawingLayer {
             rubber: anchor,
             dragging: true,
             press,
+            base: 0,
         }));
     }
 
@@ -1264,6 +1063,7 @@ impl DrawingLayer {
         if let Some(Gesture::Draft(draft)) = &mut self.gesture {
             draft.dragging = true;
             draft.press = press;
+            draft.base = draft.placed.len();
         }
     }
 
@@ -1385,10 +1185,18 @@ impl DrawingLayer {
                 }
                 // A drag that ends where it began is a finger merely sliding over the
                 // plot: it places nothing — the first anchor waits for a click, later
-                // ones wait for a click or for a drag that really travels (`MIN_DRAG`).
+                // ones wait for a click or, for the mouse, a drag that really travels
+                // (`MIN_DRAG`).
                 let slid = at.is_some_and(|at| draft.press.distance(at) >= MIN_DRAG);
+                if self.touch_press && slid {
+                    // A touch that slid and lifts was aiming the crosshair, not putting
+                    // the tool down: a tap is what places. Give the drag its anchor back.
+                    draft.placed.truncate(draft.base);
+                    self.gesture = (!draft.placed.is_empty()).then_some(Gesture::Draft(draft));
+                    return;
+                }
                 if placement == Placement::Single {
-                    if slid {
+                    if slid || self.touch_press {
                         self.commit_draft(draft, false, frame, proj);
                     } else {
                         self.gesture = None;
@@ -1423,12 +1231,7 @@ impl DrawingLayer {
         }
     }
 
-    /// A click at `point`, where `strong` says the press was deliberate in the touch sense:
-    /// a mouse click always is; a touch is, when it turned firm or lifted as a tap (see
-    /// `strong_press`, which calls this at the moment of firmness). An unstrong touch places
-    /// nothing and picks
-    /// nothing up — but the plain tap's own business (a table cell, a text place, a pin's
-    /// note, letting go of the selection on empty plot) is still a tap's to do.
+    /// A click — or a tap, the touch screen's click — at `point`.
     fn click(
         &mut self,
         point: Pos2,
@@ -1436,14 +1239,9 @@ impl DrawingLayer {
         double: bool,
         frame: &mut DrawingFrame,
         proj: &Projection,
-        strong: bool,
     ) {
         // A click while a draft waits for its next anchor.
         if let Some(Gesture::Draft(mut draft)) = self.gesture.take() {
-            if !strong {
-                self.gesture = Some(Gesture::Draft(draft));
-                return;
-            }
             let tool = draft.tool;
             if is_open(tool) {
                 if double {
@@ -1485,8 +1283,7 @@ impl DrawingLayer {
                 }
                 // A click on the text place of the one selected drawing edits its text, ahead of
                 // whatever line the text sits on.
-                if strong
-                    && !modifiers.shift
+                if !modifiers.shift
                     && let Some(id) = self.text_at(frame, point)
                     && self.begin_text_edit(id, frame, proj)
                 {
@@ -1494,17 +1291,6 @@ impl DrawingLayer {
                 }
                 // Shift is for building a selection: a handle under the pointer is no target.
                 let hit = self.hit_test(frame, point, proj, !modifiers.shift);
-                if !strong {
-                    // A light touch on a drawing does not select it: a pin's note still
-                    // toggles, an empty plot still lets the selection go, and that is all.
-                    if !modifiers.shift {
-                        self.toggle_notes(hit, point, frame, proj);
-                        if hit.is_none() {
-                            frame.select = Some(Vec::new());
-                        }
-                    }
-                    return;
-                }
                 if !modifiers.shift {
                     self.toggle_notes(hit, point, frame, proj);
                 }
@@ -1540,11 +1326,6 @@ impl DrawingLayer {
                 }
             }
             tool => {
-                // An unstrong touch with a tool armed places nothing: the tool stays
-                // armed, waiting for a firm touch.
-                if !strong {
-                    return;
-                }
                 if Self::ends_measurement(frame) {
                     return;
                 }
@@ -1555,6 +1336,7 @@ impl DrawingLayer {
                     rubber: anchor,
                     dragging: false,
                     press: point,
+                    base: 1,
                 };
                 match tool.spec().placement {
                     // One click is the whole gesture for a dot and for a marker.
@@ -2102,6 +1884,7 @@ impl DrawingLayer {
             rubber: at,
             dragging: false,
             press: proj.plot.center(),
+            base: 1,
         };
         self.commit_draft(draft, false, frame, proj);
     }
