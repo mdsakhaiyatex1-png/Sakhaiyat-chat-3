@@ -2508,7 +2508,8 @@ fn a_plain_tap_on_a_line_selects_it_without_moving_it() {
     rig.drawings.push(trend_line(1, false));
     rig.settle();
     let before = rig.last().anchors();
-    rig.tap(rig.body(1));
+    let over = rig.body(1);
+    rig.tap(over);
     rig.settle();
     assert_eq!(rig.selected, vec![1]);
     assert_eq!(rig.last().anchors(), before);
